@@ -4,12 +4,7 @@
 body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 system-ui,Segoe UI,Arial,sans-serif;min-height:100vh;display:flex;flex-direction:column}
 .wrap{width:100%;max-width:1200px;margin:0 auto;padding-inline:16px}
 main{flex:1;padding-bottom:40px}
-header{background:var(--head);color:#fff;border-bottom:4px solid var(--red,#c40f1b)}
-header .wrap{display:flex;flex-wrap:wrap;gap:8px 20px;align-items:center;justify-content:space-between;padding-block:10px}
-.brand{color:#fff;font-weight:800;font-size:1.2rem;text-decoration:none;text-transform:uppercase}
-nav{display:flex;flex-wrap:wrap;gap:6px;align-items:center}
-nav a{color:#fff;text-decoration:none;padding:8px 10px;border-radius:4px}
-nav a[aria-current],nav a:hover{background:rgba(255,255,255,.18)}
+
 a{color:inherit}
 h1{font-size:clamp(2rem,6vw,3.6rem);line-height:1.08;margin:0 0 12px}
 h2{margin:28px 0 12px}h3{margin:20px 0 10px}
@@ -54,15 +49,13 @@ td .avatar{width:40px;height:40px;font-size:1rem}
 footer{background:var(--head);color:#fff;padding:18px 0}
 p,h1,h2,h3{overflow-wrap:anywhere}
 @media (max-width:760px){
-  nav{width:100%;display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:4px;font-size:.85rem}
-  nav button{padding:6px 4px;font-size:.85rem}
-  nav a,nav button{display:flex;justify-content:center;align-items:center;min-height:42px;width:100%}
-  nav form.inline{margin:0}
   .card thead{display:none}
   .card table,.card tbody,.card tr,.card td{display:block}
   .card tr{border-bottom:2px solid var(--line);padding:8px 0}
   .card td{border:0;padding:3px 0}
   .card td[data-label]:not([data-label=""])::before{content:attr(data-label) ": ";font-weight:700}
+  .card table.hide thead{display:table-header-group}
+  .card table.hide{display:table}.card table.hide tbody{display:table-row-group}.card table.hide tr{display:table-row}.card table.hide td{display:table-cell}
 }
 
 /* Attendance sheet, coloured like the company spreadsheet in both themes. */
@@ -109,3 +102,57 @@ main.wrap:has(.xlwrap){max-width:1700px}
 .xl input[type=number]{-moz-appearance:textfield;appearance:textfield}
 .xl input[type=number]::-webkit-inner-spin-button{-webkit-appearance:none}
 .xl .name{min-width:90px}
+
+/* ---------- side menu ---------- */
+header.side{background:var(--head);color:#fff;border-bottom:4px solid var(--red,#c40f1b);padding:8px 12px}
+.sidetop{display:flex;align-items:center;gap:8px}
+.brand{display:flex;align-items:center;gap:8px;color:#fff;font-weight:800;font-size:1.05rem;line-height:1.15;text-decoration:none;text-transform:uppercase;margin-right:auto;min-width:0}
+.brand img{width:40px;height:40px;object-fit:contain;flex:none}
+.brand span{overflow-wrap:anywhere}
+header.side nav{display:none;flex-direction:column;gap:2px;margin-top:8px}
+body.menu-open header.side nav{display:flex;max-height:calc(100dvh - 72px);overflow:auto}
+header.side nav a{color:#fff;text-decoration:none;padding:9px 12px;border-radius:4px}
+header.side nav a[aria-current],header.side nav a:hover{background:rgba(255,255,255,.18)}
+header.side nav form.inline{margin:6px 0 0}
+header.side nav form.inline button{width:100%}
+.btn.light{background:#fff;color:#111;text-align:center}
+.iconbtn{display:inline-grid;place-items:center;width:42px;height:42px;padding:0;background:transparent;color:#fff;border:1px solid rgba(255,255,255,.5);border-radius:50%;font-size:1.3rem;flex:none}
+.iconbtn svg{width:22px;height:22px;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round}
+.iconbtn .moon{display:none}
+:root[data-theme="day"] .iconbtn .moon{display:block}
+:root[data-theme="day"] .iconbtn .sun{display:none}
+body.app{display:block}
+.page{display:flex;flex-direction:column;min-height:100vh;min-width:0}
+@media (min-width:900px){
+  body.app{display:grid;grid-template-columns:230px minmax(0,1fr)}
+  body.app header.side{position:sticky;top:0;height:100vh;overflow:auto;border-bottom:0;border-right:4px solid var(--red,#c40f1b)}
+  body.app .menubtn{display:none}
+  body.app header.side nav{display:flex;max-height:none;overflow:visible}
+}
+
+/* ---------- pictures ---------- */
+.thumbs{display:flex;flex-wrap:wrap;gap:6px;margin:8px 0}
+.thumbs img,img.mini{width:64px;height:64px;object-fit:cover;border-radius:4px;cursor:zoom-in}
+figure{margin:0;position:relative}
+figure.pic{display:grid;gap:4px;justify-items:center}
+dialog.zoom{width:auto;max-width:96vw;max-height:94vh;background:#000;border:0;text-align:center}
+dialog.zoom img{display:block;max-width:96vw;max-height:84vh;margin:0 auto}
+dialog.zoom .actions{justify-content:center;margin:8px}
+.drop{display:grid;place-items:center;gap:6px;text-align:center;border:2px dashed var(--line);border-radius:6px;padding:14px;cursor:pointer;font-weight:600}
+.drop.over,.drop:focus-within{border-color:var(--red,#c40f1b);background:rgba(196,15,27,.1)}
+.drop input{border:0;padding:0;background:transparent;font-size:.8rem}
+.line{display:grid;grid-template-columns:2fr 1fr;gap:8px;margin-bottom:8px}
+table.hide td:not(:first-child),table.hide th:not(:first-child){text-align:center}
+table.hide tbody th{background:var(--head);color:#fff}
+.xl select.dayall{width:auto;display:block;margin:0 auto;font-size:10px;min-height:20px;border:1px solid #999;background:#fff;color:#111;appearance:auto;-webkit-appearance:auto}
+.xl td.x2,.xl tbody tr:nth-child(odd) td.x2{background:#d5b8ea}
+.xl td.x3,.xl tbody tr:nth-child(odd) td.x3{background:#f4a6c8}
+.xl td:has(select) select{width:auto;min-width:30px}
+.xl sup{font-weight:700;margin-left:1px}
+.xl.shot th,.xl.shot td,.xl.shot span{position:static!important}
+/* In the wide side menu the company name gets its own line, so words are not cut. */
+.brand span{overflow-wrap:break-word;min-width:0}
+@media (min-width:900px){
+  header.side .sidetop{flex-wrap:wrap;justify-content:flex-end}
+  header.side .brand{flex:1 0 100%}
+}

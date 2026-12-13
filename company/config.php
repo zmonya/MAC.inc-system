@@ -2,8 +2,8 @@
 // Keep a private backup of this file. The key unlocks the government numbers.
 return array (
   'db_host' => 'localhost',
-  'db_name' => 'MLV',
+  'db_name' => 'company01',
   'db_user' => 'root',
   'db_pass' => '',
-  'key' => 'c3421cc167240b317d2760b801b5744e2902b0f17747a441ce5a48c940bc086d',
+  'key' => 'b80c76cf01a333a1e31651e90cbfcf8d7c9cce7508e34e50d16b0fa42e8bffac',
 );

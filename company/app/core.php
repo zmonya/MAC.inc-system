@@ -15,6 +15,7 @@ const DEFAULTS = [
     'company' => "D' ESQUALADOS", 'hero_title' => 'Built on site. Tracked to the last brick.',
     'hero_text' => 'We build homes, warehouses and public buildings.', 'phone' => '+63 000 000 0000', 'email' => 'hello@example.com', 'address' => 'Your office address',
     'accent' => '#c40f1b', 'night_bg' => '#0b0b0c', 'day_bg' => '#d9dadd', 'std_hours' => '8', 'break_hours' => '1', 'locked' => '0',
+    'logo' => '', 'facebook' => '', 'youtube' => '', 'tiktok' => '', 'sections' => '', 'hidden' => '',
 ];
 
 function h($v): string { return htmlspecialchars((string)$v, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8'); }
@@ -178,26 +179,114 @@ function throttle(string $what, int $max, int $seconds = 600): void
     q('INSERT INTO throttle (k, at) VALUES (?, ?)', [$key, time()]);
 }
 // Images are re-drawn with GD so that hidden code in an upload is removed.
-function save_image(string $field, int $maxSide): ?string
+function save_upload(array $f, int $maxSide, bool $private = false, bool $png = false): string
 {
-    $f = $_FILES[$field] ?? null;
-    if (!$f || $f['error'] === UPLOAD_ERR_NO_FILE) return null;
-    if ($f['error'] !== UPLOAD_ERR_OK || $f['size'] > 3 * 1024 * 1024) throw new AppError('The picture must be smaller than 3 MB.');
+    if ($f['error'] !== UPLOAD_ERR_OK || $f['size'] > 3 * 1024 * 1024) throw new AppError('Each picture must be smaller than 3 MB.');
     $info = @getimagesize($f['tmp_name']);
-    if (!$info || !in_array($info[2], [IMAGETYPE_JPEG, IMAGETYPE_PNG], true)) throw new AppError('Please upload a JPG or PNG picture.');
+    if (!$info || !in_array($info[2], [IMAGETYPE_JPEG, IMAGETYPE_PNG], true)) throw new AppError('Please upload JPG or PNG pictures.');
     [$w, $hgt] = $info;
     if ($w * $hgt > 16000000) throw new AppError('The picture is too large. Use one under 16 megapixels.');
     $src = $info[2] === IMAGETYPE_JPEG ? @imagecreatefromjpeg($f['tmp_name']) : @imagecreatefrompng($f['tmp_name']);
     if (!$src) throw new AppError('That picture could not be read.');
     $scale = min(1, $maxSide / max($w, $hgt));
     $dst = imagecreatetruecolor(max(1, (int)($w * $scale)), max(1, (int)($hgt * $scale)));
-    imagefill($dst, 0, 0, imagecolorallocate($dst, 255, 255, 255));
+    if ($png) { imagealphablending($dst, false); imagesavealpha($dst, true); }      // a logo keeps its transparency
+    else imagefill($dst, 0, 0, imagecolorallocate($dst, 255, 255, 255));
     imagecopyresampled($dst, $src, 0, 0, 0, 0, imagesx($dst), imagesy($dst), $w, $hgt);
-    $name = bin2hex(random_bytes(16)) . '.jpg';
-    if (!imagejpeg($dst, __DIR__ . "/../uploads/$name", 85)) throw new AppError('Could not save the picture. Check the uploads folder.');
+    $name = bin2hex(random_bytes(16)) . ($png ? '.png' : '.jpg');
+    $path = upload_dir($private) . "/$name";
+    if (!($png ? imagepng($dst, $path) : imagejpeg($dst, $path, 85))) throw new AppError('Could not save the picture. Check the uploads folder.');
     return $name;
 }
-function drop_image(string $name): void { if (preg_match('/^[a-f0-9]{32}\.jpg$/', $name)) @unlink(__DIR__ . "/../uploads/$name"); }
+// Private pictures (inventory, receipts, progress reports) cannot be opened by address; index.php?file= checks who asks.
+function upload_dir(bool $private): string
+{
+    $dir = __DIR__ . '/../uploads' . ($private ? '/private' : '');
+    if ($private && !is_file("$dir/.htaccess")) { if (!is_dir($dir)) mkdir($dir, 0755); file_put_contents("$dir/.htaccess", "Require all denied\n"); }
+    return $dir;
+}
+function save_image(string $field, int $maxSide, bool $png = false): ?string
+{
+    $f = $_FILES[$field] ?? null;
+    if (!$f || is_array($f['error']) || $f['error'] === UPLOAD_ERR_NO_FILE) return null;
+    return save_upload($f, $maxSide, false, $png);
+}
+function drop_image(string $name): void
+{
+    if (!preg_match('/^[a-f0-9]{32}\.(jpg|png)$/', $name)) return;
+    foreach ([false, true] as $private) if (is_file($p = upload_dir($private) . "/$name")) @unlink($p);
+}
+
+const PRIVATE_PHOTOS = ['item', 'receipt', 'update'];
+const MAX_PHOTOS = 20;
+function photos(string $kind, int $ref): array { return rows('SELECT * FROM photos WHERE kind = ? AND ref_id = ? ORDER BY sort, id', [$kind, $ref]); }
+function photo_url(array $p): string { return (in_array($p['kind'], PRIVATE_PHOTOS, true) ? 'index.php?file=' : 'uploads/') . $p['name']; }
+function uploaded_files(string $field): array
+{
+    $f = $_FILES[$field] ?? null;
+    if (!$f || !is_array($f['name'])) return [];
+    $out = [];
+    foreach ($f['error'] as $i => $error) if ($error !== UPLOAD_ERR_NO_FILE) $out[] = ['error' => $error, 'size' => $f['size'][$i], 'tmp_name' => $f['tmp_name'][$i]];
+    return $out;
+}
+function add_photos(string $kind, int $ref, string $field = 'photos'): int
+{
+    $files = uploaded_files($field);
+    if (!$files) return 0;
+    if (count($files) + (int)val('SELECT COUNT(*) FROM photos WHERE kind = ? AND ref_id = ?', [$kind, $ref]) > MAX_PHOTOS)
+        throw new AppError('At most ' . MAX_PHOTOS . ' pictures for one entry.');
+    $sort = (int)val('SELECT COALESCE(MAX(sort), 0) FROM photos WHERE kind = ? AND ref_id = ?', [$kind, $ref]);
+    $saved = [];
+    try {
+        foreach ($files as $f) $saved[] = save_upload($f, 1600, in_array($kind, PRIVATE_PHOTOS, true));
+    } catch (AppError $e) { foreach ($saved as $name) drop_image($name); throw $e; }
+    foreach ($saved as $name) q('INSERT INTO photos (kind, ref_id, name, sort) VALUES (?,?,?,?)', [$kind, $ref, $name, ++$sort]);
+    return count($saved);
+}
+function drop_photos(string $kind, int $ref): void
+{
+    foreach (photos($kind, $ref) as $p) drop_image($p['name']);
+    q('DELETE FROM photos WHERE kind = ? AND ref_id = ?', [$kind, $ref]);
+}
+
+// Web addresses typed in a text become links that open in a new tab.
+function linkify(string $text): string
+{
+    $out = '';
+    foreach (preg_split('~(\b(?:https?://|www\.)[^\s<>"]+)~iu', $text, -1, PREG_SPLIT_DELIM_CAPTURE) ?: [] as $i => $part) {
+        if ($i % 2 === 0) { $out .= h($part); continue; }
+        $tail = '';
+        if (preg_match('/[.,;:!?)\]]+$/', $part, $m)) { $tail = $m[0]; $part = substr($part, 0, -strlen($tail)); }
+        $out .= '<a href="' . h(web_url($part)) . '" target="_blank" rel="noopener noreferrer">' . h($part) . '</a>' . h($tail);
+    }
+    return nl2br($out);
+}
+// Only http and https addresses are ever used as links. Returns '' for anything else.
+function web_url(string $v): string
+{
+    $v = trim($v);
+    if ($v === '') return '';
+    if (!preg_match('~^[a-z][a-z0-9+.-]*:~i', $v)) $v = "https://$v";
+    return preg_match('~^https?://[^\s<>"\']+\.[^\s<>"\']+$~i', $v) ? $v : '';
+}
+function logo_url(): string { $l = setting('logo'); return preg_match('/^[a-f0-9]{32}\.png$/', $l) ? "uploads/$l" : 'assets/logo.svg'; }
+
+// ---------- buttons the developer can hide, per role ----------
+const HIDE_ROLES = ['crew' => 'Crew', 'foreman' => '4man', 'boss' => 'Boss'];
+function hidden_map(bool $reload = false): array { return json_decode(setting('hidden', $reload), true) ?: []; }
+function is_hidden(string $key): bool
+{
+    $u = me();
+    return $u && $u['role'] !== 'developer' && in_array($key, hidden_map()[$u['role']] ?? [], true);
+}
+function hidden_css(): string
+{
+    $u = me();
+    if (!$u || $u['role'] === 'developer') return '';
+    $sel = [];
+    foreach (hidden_map()[$u['role']] ?? [] as $key) if (preg_match('/^[a-z_:]+$/', $key)) $sel[] = "[data-btn=\"$key\"]";
+    return $sel ? '<style>' . implode(',', $sel) . '{display:none!important}</style>' : '';
+}
 
 // ---------- output ----------
 function flash(string $msg, string $type = 'ok'): void { $_SESSION['flash'][] = [$type, $msg]; }
@@ -206,7 +295,9 @@ function csrf(): string { return $_SESSION['csrf'] ??= bin2hex(random_bytes(32))
 function form_open(string $action, array $hidden = [], bool $files = false, string $class = 'card'): string
 {
     $back = http_build_query(array_filter($_GET, 'is_string'));
-    $out = '<form method="post" action="index.php" class="' . $class . '"' . ($files ? ' enctype="multipart/form-data"' : '') . '>';
+    $key = 'act:' . $action . ($action === 'account' ? ':' . ($hidden['do'] ?? '') : '');
+    // The attendance sheet stays visible when hidden; only its save button goes.
+    $out = '<form method="post" action="index.php" class="' . $class . '"' . ($files ? ' enctype="multipart/form-data"' : '') . ($action === 'sheet' ? '' : ' data-btn="' . h($key) . '"') . '>';
     foreach (['csrf' => csrf(), 'action' => $action, 'back' => $back] + $hidden as $k => $v) $out .= '<input type="hidden" name="' . h($k) . '" value="' . h($v) . '">';
     return $out;
 }
@@ -246,32 +337,58 @@ function avatar(array $u): string
     return $u['photo'] ? '<img class="avatar" src="uploads/' . h($u['photo']) . '" alt="">' : '<span class="avatar">' . h(mb_strtoupper(mb_substr($u['name'], 0, 1))) . '</span>';
 }
 
-function layout(string $title, string $content): void
+function color(string $k): string { return preg_match('/^#[0-9a-f]{6}$/i', setting($k)) ? setting($k) : DEFAULTS[$k]; }
+function page_head(string $title, array $css = [], array $js = []): string
+{
+    $o = '<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">'
+        . '<title>' . h($title . ' | ' . setting('company')) . '</title><link rel="icon" href="' . h(logo_url()) . '">';
+    foreach (array_merge(['style'], $css) as $f) $o .= '<link rel="stylesheet" href="assets/' . $f . '.css?v=3">';
+    $o .= '<style>:root{--red:' . color('accent') . ';--nightbg:' . color('night_bg') . ';--daybg:' . color('day_bg') . '}</style>' . hidden_css();
+    foreach (array_merge(['app'], $js) as $f) $o .= '<script src="assets/' . $f . '.js?v=3"></script>';
+    return $o . '</head>';
+}
+// Sun and moon: the day / night switch.
+function theme_button(): string
+{
+    return '<button type="button" id="theme" class="iconbtn" aria-label="Switch day or night mode" title="Day / night mode">'
+        . '<svg class="sun" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="4.5"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3M4.9 4.9 7 7M17 17l2.1 2.1M19.1 4.9 17 7M7 17l-2.1 2.1"/></svg>'
+        . '<svg class="moon" viewBox="0 0 24 24" aria-hidden="true"><path d="M20 14.5A8.5 8.5 0 0 1 9.5 4a8.5 8.5 0 1 0 10.5 10.5z"/></svg></button>';
+}
+function brand(): string { return '<a class="brand" href="index.php?p=home"><img src="' . h(logo_url()) . '" alt=""><span>' . h(setting('company')) . '</span></a>'; }
+function menu_links(): array
 {
     $u = me();
+    if (!$u) return ['home' => 'Home', 'login' => 'Log in'];
     $links = [];
-    if (!$u) $links = ['home' => 'Home', 'login' => 'Log in'];
-    else {
-        if (in_array($u['role'], ['crew', 'foreman'], true)) $links += ['pay' => 'My pay', 'requests' => 'Requests'];
-        if ($u['role'] === 'foreman') $links += ['crew' => 'Crew', 'equipment' => 'Equipment'];
-        if ($u['role'] === 'developer') $links += ['crew' => 'Crew', 'equipment' => 'Equipment'];
-        if (has_role('boss')) $links += ['dashboard' => 'Dashboard', 'people' => 'People', 'teams' => 'Teams', 'attendance' => 'Attendance', 'approvals' => 'Approvals', 'payroll' => 'Payroll', 'inquiries' => 'Inquiries', 'website' => 'Website', 'logs' => 'History'];
-        $links += ['inbox' => 'Messages', 'profile' => 'Profile'];
-        if (is_dev()) $links += ['system' => 'System'];
-    }
-    $color = fn($k) => preg_match('/^#[0-9a-f]{6}$/i', setting($k)) ? setting($k) : DEFAULTS[$k];
-    $current = $_GET['p'] ?? '';
-    echo '<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">';
-    echo '<title>' . h($title . ' | ' . setting('company')) . '</title><link rel="stylesheet" href="assets/style.css">';
-    echo '<style>:root{--red:' . $color('accent') . ';--nightbg:' . $color('night_bg') . ';--daybg:' . $color('day_bg') . '}</style>';
-    echo '<script src="assets/app.js"></script></head><body><header><div class="wrap">';
-    echo '<a class="brand" href="index.php">' . h(setting('company')) . '</a><nav>';
-    foreach ($links as $p => $label) echo '<a href="index.php?p=' . $p . '"' . ($current === $p ? ' aria-current="page"' : '') . '>' . $label . '</a>';
+    if (in_array($u['role'], ['crew', 'foreman'], true)) $links += ['pay' => 'My pay', 'requests' => 'Requests'];
+    if ($u['role'] === 'foreman' || is_dev()) $links += ['crew' => 'Crew', 'projects' => 'Projects', 'inventory' => 'Inventory', 'equipment' => 'Equipment'];
+    if (has_role('boss')) $links += ['dashboard' => 'Dashboard', 'people' => 'People', 'teams' => 'Teams', 'attendance' => 'Attendance', 'projects' => 'Projects', 'inventory' => 'Inventory',
+        'approvals' => 'Approvals', 'payroll' => 'Payroll', 'inquiries' => 'Inquiries', 'website' => 'Edit website', 'logs' => 'History'];
+    $links += ['inbox' => 'Messages', 'profile' => 'Profile'];
+    if (is_dev()) $links += ['system' => 'System'];
+    $links += ['home' => 'View website'];
+    return $links;
+}
+
+function layout(string $title, string $content, array $css = [], array $js = []): void
+{
+    $u = me();
+    $current = $_GET['p'] ?? ($u ? home_page($u['role']) : 'home');
+    if ($current === 'person') $current = 'people';
+    echo page_head($title, $css, $js) . '<body class="app"><header class="side">' . '<div class="sidetop">' . brand() . theme_button()
+        . '<button type="button" class="iconbtn menubtn" aria-label="Menu" aria-expanded="false" data-menu>&#9776;</button></div><nav>';
+    foreach (menu_links() as $p => $label)
+        echo '<a href="index.php?p=' . $p . '" data-btn="page:' . $p . '"' . ($current === $p ? ' aria-current="page"' : '') . '>' . h($label) . '</a>';
     if ($u) echo button('Log out', 'logout', [], 'light');
-    echo '<button type="button" id="theme" class="light">Day mode</button></nav></div></header><main class="wrap">';
+    echo '</nav></header><div class="page"><main class="wrap">';
     if (!empty($_SESSION['dev_id'])) echo '<div class="notice">You are using the system as ' . h($u['name'] ?? '') . '. ' . button('Return to developer', 'stop_impersonate', []) . '</div>';
     if (setting('locked') === '1' && is_dev()) echo '<div class="notice">The system is LOCKED. Only you can use it.</div>';
-    foreach ($_SESSION['flash'] ?? [] as [$type, $msg]) echo '<p class="flash ' . h($type) . '" role="status">' . h($msg) . '</p>';
+    echo flashes() . $content . '</main><footer><div class="wrap">' . h(setting('company')) . '</div></footer></div></body></html>';
+}
+function flashes(): string
+{
+    $o = '';
+    foreach ($_SESSION['flash'] ?? [] as [$type, $msg]) $o .= '<p class="flash ' . h($type) . '" role="status">' . h($msg) . '</p>';
     unset($_SESSION['flash']);
-    echo $content . '</main><footer><div class="wrap">' . h(setting('company')) . '</div></footer></body></html>';
+    return $o;
 }

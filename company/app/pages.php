@@ -8,7 +8,7 @@ function pages(): array
         'home' => [], 'login' => [], 'register' => [],
         'pay' => ['crew', 'foreman'], 'requests' => ['crew', 'foreman'],
         'inbox' => ['crew', 'foreman', 'boss'], 'profile' => ['crew', 'foreman', 'boss'],
-        'crew' => ['foreman'], 'equipment' => ['foreman'],
+        'crew' => ['foreman'], 'equipment' => ['foreman'], 'projects' => ['foreman', 'boss'], 'inventory' => ['foreman', 'boss'],
         'dashboard' => ['boss'], 'people' => ['boss'], 'person' => ['boss'], 'teams' => ['boss'], 'attendance' => ['boss'],
         'approvals' => ['boss'], 'payroll' => ['boss'], 'inquiries' => ['boss'], 'website' => ['boss'], 'logs' => ['boss'],
         'system' => ['developer'],
@@ -31,28 +31,6 @@ function material_rows(array $p): string
 }
 
 // ---------- public ----------
-function page_home(): string
-{
-    $o = '<section class="hero"><h1>' . h(setting('hero_title')) . '</h1><p>' . h(setting('hero_text')) . '</p>';
-    if (feature('inquiries')) $o .= '<a class="btn" href="#inquiry">Ask about a project</a>';
-    $o .= '</section>';
-    if (feature('news') && ($news = rows('SELECT * FROM news ORDER BY id DESC LIMIT 6'))) {
-        $o .= '<h2>Latest updates</h2><div class="grid">';
-        foreach ($news as $n) $o .= '<article class="card">' . ($n['image'] ? '<img class="cover" src="uploads/' . h($n['image']) . '" alt="">' : '')
-            . '<h3>' . h($n['title']) . '</h3><small class="muted">' . h(substr($n['created_at'], 0, 10)) . '</small><p>' . nl2br(h($n['body'])) . '</p></article>';
-        $o .= '</div>';
-    }
-    if (feature('projects') && ($projects = rows('SELECT * FROM projects ORDER BY id'))) {
-        $o .= '<h2>Projects and material use</h2><div class="grid">';
-        foreach ($projects as $p) $o .= '<article class="card"><span class="badge">' . h($p['stage']) . '</span><h3>' . h($p['name']) . '</h3><p class="muted">' . h($p['location'])
-            . '</p><div class="row"><b>Progress</b><b>' . (int)$p['progress'] . '%</b></div><div class="bar main"><i style="width:' . (int)$p['progress'] . '%"></i></div>' . material_rows($p) . '</article>';
-        $o .= '</div>';
-    }
-    $o .= '<h2 id="inquiry">Contact us</h2><div class="grid"><div><p>Phone: ' . h(setting('phone')) . '<br>Email: ' . h(setting('email')) . '<br>Office: ' . h(setting('address')) . '</p></div>';
-    if (feature('inquiries')) $o .= form_open('inquiry') . field('Your name', 'name') . field('Phone number', 'phone', '', 'tel') . field('Email', 'email', '', 'email')
-        . field('Address', 'address') . field('About your project', 'message', '', 'textarea') . '<button>Send inquiry</button></form>';
-    return $o . '</div>';
-}
 function page_login(): string
 {
     $o = '<h2>Log in</h2><div class="grid">' . form_open('login') . select('Role', 'role', ROLES) . field('Username', 'username', '', 'text', 'required autocomplete="username"')
@@ -89,7 +67,7 @@ function page_pay(): string
                 ['<b>Gross pay</b>', '<b>' . money($p['gross']) . '</b>'],
                 ['SSS', money($p['ded_sss'])], ['PhilHealth', money($p['ded_philhealth'])], ['Pag-IBIG', money($p['ded_pagibig'])], ['Tax', money($p['ded_tax'])], ['Other', money($p['ded_other'])],
                 ['<b>Net pay</b>', '<b>' . money($p['net']) . '</b>']]);
-        if (feature('pdf')) $o .= '<p><a class="btn" href="index.php?pdf=payslip&amp;week=' . h($monday) . '">Download payslip (PDF)</a></p>';
+        if (feature('pdf')) $o .= '<p data-btn="ui:pdf"><a class="btn" href="index.php?pdf=payslip&amp;week=' . h($monday) . '">Download payslip (PDF)</a></p>';
         $o .= '<h3>Salary audit: rate changes</h3>' . salary_history_table((int)$u['id']);
         $o .= '<h3>Released payslips</h3>' . table(['Week', 'Gross', 'Deductions', 'Net', ''], array_map(fn($s) => [h($s['week_start']), money($s['gross']), money($s['total_ded']), money($s['net']),
             '<a href="index.php?p=pay&amp;week=' . h($s['week_start']) . '">Open</a>'], rows('SELECT * FROM payslips WHERE user_id = ? ORDER BY week_start DESC LIMIT 60', [$u['id']])));
@@ -178,7 +156,7 @@ function attendance_table(array $people, string $from, string $to, bool $withPay
     $body = [];
     foreach (rows("SELECT * FROM attendance WHERE user_id IN ($in) AND work_date BETWEEN ? AND ? ORDER BY work_date DESC, user_id LIMIT 1000", [...array_keys($names), $from, $to]) as $a) {
         $r = [h($a['work_date']), h($names[$a['user_id']]), h(hm($a['time_in'])), h(hm($a['time_out'])), num($a['hours']), num($a['ot_hours'])];
-        if ($withPay) array_push($r, money($a['daily_rate']), money($a['ot_rate']), money(day_basic($a) + day_ot($a)));
+        if ($withPay) array_push($r, money($a['daily_rate']), money($a['ot_rate']), money(day_basic($a) + day_ot($a)) . ((int)($a['mult'] ?? 1) > 1 ? ' <span class="badge">×' . (int)$a['mult'] . '</span>' : ''));
         array_push($r, h($a['note']), h(name_of($a['updated_by'])));
         if ($canDelete) $r[] = button('Delete', 'attendance_delete', ['id' => $a['id']], 'quiet', 'Delete?');
         $body[] = $r;
@@ -189,7 +167,8 @@ function attendance_inputs(array $people): string
 {
     return select('Person', 'user_id', array_column($people, 'name', 'id')) . field('Date', 'work_date', today(), 'date', 'required max="' . today() . '"')
         . field('Time in (empty = absent)', 'time_in', '', 'time', '') . field('Time out', 'time_out', '', 'time', '')
-        . field('OT hours (empty = keep as is)', 'ot_hours', '', 'number', 'min="0" max="16" step="0.25"') . field('Note', 'note', '', 'text', 'maxlength="200"');
+        . field('OT hours (empty = keep as is)', 'ot_hours', '', 'number', 'min="0" max="16" step="0.25"')
+        . select('Day pay', 'mult', ['' => 'Keep as is', 1 => 'Normal', 2 => 'Double pay', 3 => 'Triple pay']) . field('Note', 'note', '', 'text', 'maxlength="200"');
 }
 function range_filter(string $page, string $from, string $to): string
 {
@@ -214,7 +193,7 @@ function page_crew(): string
     $edit = feature('foreman_attendance') ? 'foreman' : '';
     $title = $team ? $team['name'] . ($team['site'] ? ' / ' . $team['site'] : '') : 'All crew';
     $o .= get_str('view') === 'month' ? month_sheets($people, picked_month(), $salary, $title) : sheet($people, $monday, $salary, $edit, $title);
-    if (feature('pdf') && me()['role'] === 'foreman') $o .= '<p><a class="btn" href="index.php?pdf=team&amp;week=' . h($monday) . '">Salary of my crew (PDF)</a></p>';
+    if (feature('pdf') && me()['role'] === 'foreman') $o .= '<p data-btn="ui:pdf"><a class="btn" href="index.php?pdf=team&amp;week=' . h($monday) . '">Salary of my crew (PDF)</a></p>';
 
     $names = rows("SELECT r.* FROM requests r JOIN users u ON u.id = r.user_id WHERE r.type = 'name' AND r.status = 'pending' AND u.role = 'crew' ORDER BY r.id");
     if ($names) $o .= '<h3>Name changes to approve</h3>' . table(['Now', 'New name', 'Decision'], array_map(fn($r) => [h(name_of($r['user_id'])), h($r['new_name']),

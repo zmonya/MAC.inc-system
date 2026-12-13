@@ -28,8 +28,18 @@ function actions(): array
         'decide_change' => [BOSS, null, 'act_decide_change'], 'decide_request' => [BOSS, null, 'act_decide_request'], 'decide_equipment' => [BOSS, 'equipment', 'act_decide_equipment'],
         'release' => [BOSS, 'payslips', 'act_release'], 'reopen' => [BOSS, 'payslips', 'act_reopen'],
         'inquiry_done' => [BOSS, null, 'act_inquiry_done'], 'inquiry_delete' => [BOSS, null, 'act_inquiry_delete'],
-        'site_text' => [BOSS, null, 'act_site_text'], 'project' => [BOSS, null, 'act_project'], 'project_delete' => [BOSS, null, 'act_project_delete'],
-        'news' => [BOSS, null, 'act_news'], 'news_delete' => [BOSS, null, 'act_news_delete'],
+        // website editor
+        'edit_text' => [BOSS, null, 'act_edit_text'], 'post_add' => [BOSS, null, 'act_post_add'], 'post_delete' => [BOSS, null, 'act_post_delete'],
+        'project_add' => [BOSS, null, 'act_project_add'], 'pin' => [BOSS, null, 'act_pin'], 'reorder' => [BOSS, null, 'act_reorder'],
+        'section_add' => [BOSS, null, 'act_section_add'], 'section_toggle' => [BOSS, null, 'act_section_toggle'], 'section_delete' => [BOSS, null, 'act_section_delete'],
+        'photo_add' => [BOSS, null, 'act_photo_add'], 'logo_remove' => [BOSS, null, 'act_logo_remove'], 'photo_delete' => [['foreman', 'boss'], null, 'act_photo_delete'],
+        // projects, inventory, receipts
+        'project' => [BOSS, null, 'act_project'], 'project_delete' => [BOSS, null, 'act_project_delete'], 'project_update' => [['foreman', 'boss'], null, 'act_project_update'],
+        'item_save' => [['foreman', 'boss'], null, 'act_item_save'], 'item_move' => [['foreman', 'boss'], null, 'act_item_move'], 'item_delete' => [BOSS, null, 'act_item_delete'],
+        'inv_request' => [['foreman', 'boss'], null, 'act_inv_request'], 'inv_cancel' => [['foreman', 'boss'], null, 'act_inv_cancel'],
+        'inv_decide' => [BOSS, null, 'act_inv_decide'], 'inv_deliver' => [BOSS, null, 'act_inv_deliver'],
+        'receipt_save' => [['foreman', 'boss'], null, 'act_receipt_save'], 'receipt_delete' => [BOSS, null, 'act_receipt_delete'],
+        'hide_buttons' => [DEV, null, 'act_hide_buttons'],
         'system' => [DEV, null, 'act_system'], 'create_user' => [DEV, null, 'act_create_user'], 'impersonate' => [DEV, null, 'act_impersonate'],
         'broadcast' => [DEV, null, 'act_broadcast'],
     ];
@@ -172,8 +182,12 @@ function act_sheet(): void
         if (count($parts) !== 3 || !is_string($v) || !valid_date($parts[2])) throw new AppError('The sheet data is not valid. Reload the page.');
         [$uid, $field, $date] = $parts;
         if ($field === 'day') {
-            if (!in_array($v, ['', '1', '0.5', 'X'], true)) throw new AppError('A day can only be 1, 0.5, X or empty.');
-            $days[$uid][$date]['value'] = $v === '' ? 'clear' : ($v === 'X' ? 0.0 : (float)$v);
+            if (!preg_match('/^(|X|(1|0\.5)(x[23])?)$/', $v)) throw new AppError('A day can only be 1, 0.5, X or empty.');
+            if (!$direct && str_contains($v, 'x')) throw new AppError('Only the boss can set double or triple pay.');
+            [$mark, $mult] = explode('x', $v . (str_contains($v, 'x') ? '' : 'x1'), 2) + [1 => '1'];
+            if ($v === 'X') { $mark = 'X'; $mult = 1; }
+            $days[$uid][$date]['value'] = $v === '' ? 'clear' : ($mark === 'X' ? 0.0 : (float)$mark);
+            if ($direct) $days[$uid][$date]['mult'] = (int)$mult;
         } elseif ($field === 'ot') {
             if ($v !== '' && (!is_numeric($v) || $v < 0 || $v > 16)) throw new AppError('OT hours must be from 0 to 16.');
             $days[$uid][$date]['ot'] = round((float)$v, 2);
@@ -186,7 +200,7 @@ function act_sheet(): void
     foreach ($days as $uid => $dates) {
         $u = person((int)$uid);
         foreach ($dates as $date => $c) {
-            if ($direct) { apply_cell((int)$uid, $date, $c['value'] ?? null, $c['ot'] ?? null); continue; }
+            if ($direct) { apply_cell((int)$uid, $date, $c['value'] ?? null, $c['ot'] ?? null, $c['mult'] ?? null); continue; }
             if ($u['role'] !== 'crew') throw new AppError('A 4man can only edit the attendance of crew.');
             check_day($u, $date);
             if (($c['value'] ?? null) === 'clear') throw new AppError('Use X for absent. Only the boss can clear a day.');
@@ -373,7 +387,8 @@ function act_attendance(): void
         ];
     }
     $ot = in_text('ot_hours', 6, false) === '' ? null : in_num('ot_hours', 0, 16);
-    save_attendance($uid, $date, in_time('time_in'), in_time('time_out'), $ot, in_text('note', 200, false), $rates);
+    $mult = in_text('mult', 2, false) === '' ? null : (int)in_num('mult', 1, 3);
+    save_attendance($uid, $date, in_time('time_in'), in_time('time_out'), $ot, in_text('note', 200, false), $rates, $mult);
     flash('Attendance saved.');
 }
 function act_attendance_delete(): void
@@ -467,43 +482,6 @@ function act_reopen(): void
 // ---------- boss: inquiries and website ----------
 function act_inquiry_done(): void { q("UPDATE inquiries SET status = 'done' WHERE id = ?", [in_int('id')]); flash('Marked as handled.'); }
 function act_inquiry_delete(): void { q('DELETE FROM inquiries WHERE id = ?', [in_int('id')]); flash('Inquiry deleted.'); }
-function act_site_text(): void
-{
-    foreach (['company' => 80, 'hero_title' => 150, 'hero_text' => 600, 'phone' => 40, 'email' => 120, 'address' => 200] as $k => $max) set_setting($k, in_text($k, $max));
-    log_action('website', 'edited the landing page text');
-    flash('Landing page saved.');
-}
-function act_project(): void
-{
-    $materials = [];
-    foreach (preg_split('/\R/', in_text('materials', 2000, false), -1, PREG_SPLIT_NO_EMPTY) as $line) {
-        $p = array_map('trim', explode(',', $line));
-        if (count($p) !== 4 || !is_numeric($p[1]) || !is_numeric($p[2]) || $p[1] < 0 || $p[2] < 0)
-            throw new AppError("Check this material line: $line  (name, used, planned, unit)");
-        $materials[] = [$p[0], (float)$p[1], (float)$p[2], $p[3]];
-    }
-    $args = [in_text('name', 100), in_text('location', 100), in_text('stage', 60), (int)in_num('progress', 0, 100), json_encode($materials, JSON_UNESCAPED_UNICODE)];
-    $id = (int)($_POST['id'] ?? 0);
-    if ($id) q('UPDATE projects SET name=?, location=?, stage=?, progress=?, materials=? WHERE id=?', [...$args, $id]);
-    else q('INSERT INTO projects (name, location, stage, progress, materials) VALUES (?,?,?,?,?)', $args);
-    flash('Project saved.');
-}
-function act_project_delete(): void { q('DELETE FROM projects WHERE id = ?', [in_int('id')]); flash('Project deleted.'); }
-function act_news(): void
-{
-    $title = in_text('title', 150);
-    $body = in_text('body', 3000);
-    $image = save_image('image', 1400) ?? '';
-    q('INSERT INTO news (title, body, image, created_at) VALUES (?,?,?,?)', [$title, $body, $image, now()]);
-    flash('Update published on the landing page.');
-}
-function act_news_delete(): void
-{
-    $n = row('SELECT * FROM news WHERE id = ?', [in_int('id')]);
-    if ($n) { drop_image($n['image']); q('DELETE FROM news WHERE id = ?', [$n['id']]); }
-    flash('Update removed.');
-}
-
 // ---------- developer ----------
 function act_system(): void
 {
@@ -535,4 +513,31 @@ function act_impersonate(): string
     sign_in($u);
     $_SESSION['dev_id'] = $dev;
     return 'p=' . home_page($u['role']);
+}
+
+// Buttons and menu pages the developer can hide, one by one, for each role.
+const BUTTON_LIST = [
+    'Menu' => ['page:pay' => 'My pay', 'page:requests' => 'Requests', 'page:crew' => 'Crew', 'page:projects' => 'Projects', 'page:inventory' => 'Inventory', 'page:equipment' => 'Equipment',
+        'page:dashboard' => 'Dashboard', 'page:people' => 'People', 'page:teams' => 'Teams', 'page:attendance' => 'Attendance', 'page:approvals' => 'Approvals', 'page:payroll' => 'Payroll',
+        'page:inquiries' => 'Inquiries', 'page:website' => 'Edit website', 'page:logs' => 'History', 'page:inbox' => 'Messages', 'page:profile' => 'Profile', 'page:home' => 'View website'],
+    'Attendance and pay' => ['act:sheet' => 'Save sheet / Send changes', 'ui:save_image' => 'Save as image', 'ui:pdf' => 'PDF downloads', 'act:attendance' => 'Save one day', 'act:attendance_delete' => 'Delete attendance',
+        'act:work_rules' => 'Save working hours', 'act:release' => 'Release payslips', 'act:reopen' => 'Reopen week', 'act:grade' => 'Save salary grade', 'act:salary' => 'Save salary', 'act:decide_change' => 'Approve attendance changes'],
+    'Requests and messages' => ['act:request' => 'Send a request', 'act:cancel_request' => 'Cancel request', 'act:decide_request' => 'Approve or reject requests', 'act:decide_name' => 'Approve name changes',
+        'act:update' => 'Send update to boss', 'act:message' => 'Message a 4man', 'act:equipment' => 'Request equipment', 'act:decide_equipment' => 'Approve equipment'],
+    'People and teams' => ['act:name' => 'Change own name', 'act:profile' => 'Save own details', 'act:photo' => 'Upload profile photo', 'act:person_save' => 'Save a person\'s profile',
+        'act:account:approve' => 'Approve account', 'act:account:reject' => 'Reject account', 'act:account:disable' => 'Disable account', 'act:account:enable' => 'Enable account',
+        'act:account:promote' => 'Promote to 4man', 'act:account:demote' => 'Change back to crew', 'act:account:reset' => 'Set new password', 'act:team_save' => 'Create and edit teams', 'act:team_delete' => 'Delete team'],
+    'Projects and inventory' => ['act:project' => 'Create and edit projects', 'act:project_delete' => 'Delete project', 'act:project_update' => 'Save progress report', 'act:item_save' => 'Add and edit items',
+        'act:item_move' => 'Change quantity', 'act:item_delete' => 'Delete item', 'act:inv_request' => 'Request inventory', 'act:inv_decide' => 'Approve inventory requests', 'act:inv_deliver' => 'Mark as delivered',
+        'act:receipt_save' => 'Upload receipt', 'act:receipt_delete' => 'Delete receipt'],
+    'Website and inquiries' => ['act:inquiry_done' => 'Mark inquiry handled', 'act:inquiry_delete' => 'Delete inquiry'],
+];
+function act_hide_buttons(): void
+{
+    $known = array_merge(...array_values(BUTTON_LIST));
+    $map = [];
+    foreach (HIDE_ROLES as $role => $_) $map[$role] = array_values(array_filter((array)($_POST['hide'][$role] ?? []), fn($k) => is_string($k) && isset($known[$k])));
+    set_setting('hidden', json_encode($map));
+    log_action('system', 'changed which buttons are shown');
+    flash('Buttons updated.');
 }

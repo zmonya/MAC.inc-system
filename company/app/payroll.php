@@ -31,13 +31,16 @@ function day_value(array $a): float { return (float)$a['std_hours'] > 0 ? round(
 function day_record(int $userId, string $date): ?array { return row('SELECT * FROM attendance WHERE user_id = ? AND work_date = ?', [$userId, $date]); }
 
 // One cell of the sheet. $value: null = keep, 'clear' = no mark, or 0 to 1 (X, half, whole). $ot: null = keep.
-function apply_cell(int $userId, string $date, $value, ?float $ot): void
+function apply_cell(int $userId, string $date, $value, ?float $ot, ?int $mult = null): void
 {
     $u = person($userId);
     check_day($u, $date);
     $old = day_record($userId, $date);
     $newOt = $ot ?? (float)($old['ot_hours'] ?? 0);
     if (!$old && ($value === null || $value === 'clear') && $newOt <= 0) return;
+    // Double or triple pay applies to the day pay only. An absent or empty day has none.
+    $newMult = $mult ?? (int)($old['mult'] ?? 1);
+    if ($value === 'clear' || $value === 0.0) $newMult = 1;
     if ($value === 'clear' && $newOt <= 0) {
         q('DELETE FROM attendance WHERE id = ?', [$old['id']]);
         log_action('attendance', "cleared $date for {$u['name']}");
@@ -48,11 +51,11 @@ function apply_cell(int $userId, string $date, $value, ?float $ot): void
     $std = (float)setting('std_hours');
     if ($value === null && $old) { $hours = $old['hours']; $std = $old['std_hours']; $in = $old['time_in']; $out = $old['time_out']; }
     else { $hours = $value === null || $value === 'clear' ? 0 : round($value * $std, 2); $in = $out = null; }
-    q('INSERT INTO attendance (user_id, work_date, time_in, time_out, hours, ot_hours, daily_rate, ot_rate, std_hours, note, updated_by, updated_at)
-       VALUES (?,?,?,?,?,?,?,?,?,?,?,?) ON DUPLICATE KEY UPDATE time_in=VALUES(time_in), time_out=VALUES(time_out), hours=VALUES(hours), ot_hours=VALUES(ot_hours),
-       std_hours=VALUES(std_hours), updated_by=VALUES(updated_by), updated_at=VALUES(updated_at)',
-        [$userId, $date, $in, $out, $hours, $newOt, $rate['daily_rate'], $rate['ot_rate'], $std, $old['note'] ?? '', me()['id'], now()]);
-    log_action('attendance', "saved $date for {$u['name']}: " . ($std > 0 ? round($hours / $std, 2) : 0) . " day, OT $newOt h");
+    q('INSERT INTO attendance (user_id, work_date, time_in, time_out, hours, ot_hours, daily_rate, ot_rate, std_hours, note, updated_by, updated_at, mult)
+       VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?) ON DUPLICATE KEY UPDATE time_in=VALUES(time_in), time_out=VALUES(time_out), hours=VALUES(hours), ot_hours=VALUES(ot_hours),
+       std_hours=VALUES(std_hours), mult=VALUES(mult), updated_by=VALUES(updated_by), updated_at=VALUES(updated_at)',
+        [$userId, $date, $in, $out, $hours, $newOt, $rate['daily_rate'], $rate['ot_rate'], $std, $old['note'] ?? '', me()['id'], now(), $newMult]);
+    log_action('attendance', "saved $date for {$u['name']}: " . ($std > 0 ? round($hours / $std, 2) : 0) . " day" . ($newMult > 1 ? " x$newMult pay" : '') . ", OT $newOt h");
 }
 
 function set_salary(int $userId, float $daily, float $ot, string $effective, string $reason): void
@@ -88,7 +91,7 @@ function check_day(array $u, string $date): void
 }
 
 // $otHours null keeps the OT already recorded. $rates null keeps the day's rates.
-function save_attendance(int $userId, string $date, ?string $in, ?string $out, ?float $otHours, string $note, ?array $rates = null): void
+function save_attendance(int $userId, string $date, ?string $in, ?string $out, ?float $otHours, string $note, ?array $rates = null, ?int $mult = null): void
 {
     $u = person($userId);
     check_day($u, $date);
@@ -97,11 +100,12 @@ function save_attendance(int $userId, string $date, ?string $in, ?string $out, ?
     if (!$rate) throw new AppError('Set a salary for ' . $u['name'] . ' first.');
     $hours = worked_hours($in, $out);
     $ot = $otHours ?? (float)($old['ot_hours'] ?? 0);
-    q('INSERT INTO attendance (user_id, work_date, time_in, time_out, hours, ot_hours, daily_rate, ot_rate, std_hours, note, updated_by, updated_at)
-       VALUES (?,?,?,?,?,?,?,?,?,?,?,?) ON DUPLICATE KEY UPDATE time_in=VALUES(time_in), time_out=VALUES(time_out), hours=VALUES(hours), ot_hours=VALUES(ot_hours),
-       daily_rate=VALUES(daily_rate), ot_rate=VALUES(ot_rate), std_hours=VALUES(std_hours), note=VALUES(note), updated_by=VALUES(updated_by), updated_at=VALUES(updated_at)',
-        [$userId, $date, $in, $out, $hours, $ot, $rate['daily_rate'], $rate['ot_rate'], (float)setting('std_hours'), $note, me()['id'], now()]);
-    log_action('attendance', "saved $date for {$u['name']}: $hours h, OT $ot h");
+    $newMult = $hours > 0 ? ($mult ?? (int)($old['mult'] ?? 1)) : 1;
+    q('INSERT INTO attendance (user_id, work_date, time_in, time_out, hours, ot_hours, daily_rate, ot_rate, std_hours, note, updated_by, updated_at, mult)
+       VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?) ON DUPLICATE KEY UPDATE time_in=VALUES(time_in), time_out=VALUES(time_out), hours=VALUES(hours), ot_hours=VALUES(ot_hours),
+       daily_rate=VALUES(daily_rate), ot_rate=VALUES(ot_rate), std_hours=VALUES(std_hours), mult=VALUES(mult), note=VALUES(note), updated_by=VALUES(updated_by), updated_at=VALUES(updated_at)',
+        [$userId, $date, $in, $out, $hours, $ot, $rate['daily_rate'], $rate['ot_rate'], (float)setting('std_hours'), $note, me()['id'], now(), $newMult]);
+    log_action('attendance', "saved $date for {$u['name']}: $hours h, OT $ot h" . ($newMult > 1 ? " x$newMult pay" : ''));
 }
 
 // Approving OT only changes OT hours; recorded times stay as they are.
@@ -114,7 +118,8 @@ function set_ot(int $userId, string $date, float $ot): void
     else save_attendance($userId, $date, null, null, $ot, 'OT approved');
 }
 
-function day_basic(array $a): float { return (float)$a['std_hours'] > 0 ? round($a['daily_rate'] * $a['hours'] / $a['std_hours'], 2) : 0.0; }
+// $premium false leaves out the double or triple pay (used for the 13th month, which is on basic pay).
+function day_basic(array $a, bool $premium = true): float { return (float)$a['std_hours'] > 0 ? round($a['daily_rate'] * $a['hours'] / $a['std_hours'] * ($premium ? max(1, (int)($a['mult'] ?? 1)) : 1), 2) : 0.0; }
 function day_ot(array $a): float { return round($a['ot_rate'] * $a['ot_hours'], 2); }
 function days_between(int $userId, string $from, string $to): array
 {
@@ -159,6 +164,6 @@ function week_pay(array $u, string $monday): array
 function thirteenth_month(int $userId, int $year): array
 {
     $basic = 0.0;
-    foreach (days_between($userId, "$year-01-01", "$year-12-31") as $a) $basic += day_basic($a);
+    foreach (days_between($userId, "$year-01-01", "$year-12-31") as $a) $basic += day_basic($a, false);
     return ['basic' => round($basic, 2), 'amount' => round($basic / 12, 2)];
 }

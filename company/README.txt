@@ -2,11 +2,11 @@ COMPANY SYSTEM (PHP 8 + MySQL) - INSTALL ON INFINITYFREE
 
 ALREADY INSTALLED AN OLDER VERSION? UPDATE IT (do not run install.php again)
  1. Back up first (see BACKUP below).
- 2. Upload the new files over the old ones. KEEP your config.php and uploads folder.
+ 2. Upload the new files over the old ones, including the .htaccess files and the
+    uploads/private folder. KEEP your config.php and uploads folder.
     Do not upload install.php (delete it if it is there).
  3. Wait a few seconds, then open the website. The database updates itself on the first visit.
- 4. Check Boss > Website for the company name, and check one week in Boss > Attendance.
-    The week now runs Sunday to Saturday; released payslips move to the Sunday start.
+    Your old updates and projects stay. Open Boss > Edit website to arrange them.
  For a new install, follow A to E.
 
 A. PREPARE
@@ -32,15 +32,52 @@ C. INSTALL
 
 D. SAFETY CHECK (must show "Forbidden" or an error page, never any text from the file)
     https://YOUR-DOMAIN/app/core.php      https://YOUR-DOMAIN/config.php
+    https://YOUR-DOMAIN/uploads/private/.htaccess
 
 E. FIRST SETUP (in this order)
- 1. Developer: create a SECOND developer account as a spare.
- 2. Boss > Website: company name, phone, email, address, projects.
+ 1. Developer: create a SECOND developer account as a spare, and one account for each
+    boss (People > Create an account). Inventory counts stock for each boss.
+ 2. Boss > Edit website: logo, company name, contacts, social links, pictures, posts.
  3. Boss > Attendance: regular hours per day and break.
  4. Boss > Payroll: salary grades (optional).
  5. Crew sign up on the website > Boss approves (People) > promote 4man.
  6. Boss > People > Open: salary (with its start date) and weekly deductions.
  7. Boss > Teams > "+ Create new team" (a popup opens: name, site, 4man, crew).
+
+PUBLIC WEBSITE
+ The home page fits the screen. A side menu chooses the section and numbers at the
+ bottom turn the pages. "Details" opens the full text and all pictures. Web links in a
+ text can be clicked. The sun / moon button changes day and night.
+ A phone held sideways may scroll so nothing is cut off.
+
+EDIT WEBSITE (boss)
+ Click a text to change it; it saves by itself. Drag the dots to reorder menu sections,
+ cards and pictures. Drop pictures on a box (up to 10 at a time, 20 per card).
+ "Pin on top" puts a project or post on the first page. Nothing pinned = newest project.
+ Social links: Edit website > Contact. Logo and colors: Edit website > New project.
+
+DOUBLE AND TRIPLE PAY (boss)
+ In the sheet, pick 1 x2 or 1 x3 in a day box. To do it for everyone, use the small
+ "pay" box under the date. Then press Save sheet.
+ Only the DAY pay is doubled or tripled. OT, PLUS and 13th month are not.
+ "Save as image" under the sheet downloads the week as a PNG picture.
+
+PROJECT TRACKING
+ Boss > Projects: team, stage, progress, target date, materials. The 4man of that team
+ posts progress reports with pictures. Reports are private; stage, progress and the
+ materials show on the website.
+
+INVENTORY (4man and boss)
+ Stock       items with pictures; a quantity for each boss and the total of all bosses.
+             Sort or filter by boss. Every change is recorded in History.
+ Requests    the 4man asks per project, the boss approves, then "Mark as delivered"
+             and choose whose stock it comes from.
+ Receipts    picture, date, amount, project, who paid. Only the boss can delete.
+             "Download for audit (CSV)" opens in Excel.
+
+DEVELOPER
+ System > Hide buttons: tick any button or menu page for crew, 4man or boss.
+ System > View the home page.
 
 ATTENDANCE SHEET (like your Excel file)
  Where       Boss > Attendance. The 4man has it on the "Crew" page. Everyone sees their

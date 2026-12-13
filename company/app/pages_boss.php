@@ -83,18 +83,18 @@ function team_form(?array $team): string
     }
     return $o . '<div class="actions"><button>Save team</button><button type="button" class="quiet" data-close>Cancel</button></div></form>';
 }
-function popup(string $id, string $label, string $content, string $class = ''): string
+function popup(string $id, string $label, string $content, string $class = '', string $btn = ''): string
 {
-    return '<button type="button" class="' . $class . '" data-open="' . $id . '">' . h($label) . '</button><dialog id="' . $id . '">' . $content . '</dialog>';
+    return '<button type="button" class="' . $class . '" data-open="' . $id . '"' . ($btn ? ' data-btn="' . $btn . '"' : '') . '>' . h($label) . '</button><dialog id="' . $id . '">' . $content . '</dialog>';
 }
 function page_teams(): string
 {
-    $o = '<h2>Teams</h2><div class="actions">' . popup('team-new', '+ Create new team', team_form(null)) . '</div><div class="grid">';
+    $o = '<h2>Teams</h2><div class="actions">' . popup('team-new', '+ Create new team', team_form(null), '', 'act:team_save') . '</div><div class="grid">';
     $teams = rows('SELECT * FROM teams ORDER BY name');
     foreach ($teams as $t) {
         $names = fn($role) => h(implode(', ', array_column(rows('SELECT u.name FROM team_members m JOIN users u ON u.id = m.user_id WHERE m.team_id = ? AND u.role = ? ORDER BY u.name', [$t['id'], $role]), 'name')) ?: 'none');
         $o .= '<div class="card"><h3>' . h($t['name']) . '</h3><p class="muted">' . h($t['site']) . '</p><p><b>4man:</b> ' . $names('foreman') . '</p><p><b>Crew:</b> ' . $names('crew') . '</p><div class="actions">'
-            . '<a class="btn" href="index.php?p=attendance&amp;team=' . $t['id'] . '">Attendance and salary</a>' . popup('team-' . $t['id'], 'Edit', team_form($t), 'quiet')
+            . '<a class="btn" href="index.php?p=attendance&amp;team=' . $t['id'] . '">Attendance and salary</a>' . popup('team-' . $t['id'], 'Edit', team_form($t), 'quiet', 'act:team_save')
             . button('Delete', 'team_delete', ['id' => $t['id']], 'quiet', 'Delete this team?') . '</div></div>';
     }
     return $o . ($teams ? '' : '<p class="muted">No teams yet.</p>') . '</div>';
@@ -112,7 +112,7 @@ function page_attendance(): string
     $o = '<h2>Attendance and salary</h2>' . sheet_picker('attendance', $monday, ['all' => 'Everyone'] + array_column($teams, 'name', 'id'), $team['id'] ?? 'all');
     $salary = feature('payslips') ? null : [];
     $o .= get_str('view') === 'month' ? month_sheets($people, picked_month(), $salary, $title) : sheet($people, $monday, $salary, 'boss', $title);
-    if (feature('pdf') && feature('payslips')) $o .= '<p><a class="btn" href="index.php?pdf=all&amp;week=' . h($monday) . ($team ? '&amp;team=' . $team['id'] : '') . '">Salary of this sheet (PDF)</a></p>';
+    if (feature('pdf') && feature('payslips')) $o .= '<p data-btn="ui:pdf"><a class="btn" href="index.php?pdf=all&amp;week=' . h($monday) . ($team ? '&amp;team=' . $team['id'] : '') . '">Salary of this sheet (PDF)</a></p>';
     $active = array_values(array_filter($people, fn($u) => $u['status'] === 'active'));
     $o .= '<div class="grid">';
     if ($active) $o .= '<details class="card"><summary><b>Edit one day with time in and time out</b></summary>' . form_open('attendance', [], false, 'stack') . attendance_inputs($active)
@@ -163,7 +163,7 @@ function page_payroll(): string
     $o = '<h2>Payroll</h2>' . filter_form('payroll', '<label>Week of<input type="date" name="week" value="' . h($monday) . '"></label>')
         . '<p>Week ' . h($monday) . ' to ' . h(add_days($monday, 6)) . '. Total net pay: <b>' . money($total) . '</b></p><div class="actions">'
         . button('Release payslips', 'release', ['week' => $monday], '', 'Release?') . button('Reopen week', 'reopen', ['week' => $monday], 'quiet', 'Reopen?');
-    if (feature('pdf')) $o .= '<a class="btn" href="index.php?pdf=all&amp;week=' . h($monday) . '">Salary of everyone (PDF)</a>';
+    if (feature('pdf')) $o .= '<a class="btn" data-btn="ui:pdf" href="index.php?pdf=all&amp;week=' . h($monday) . '">Salary of everyone (PDF)</a>';
     $o .= '</div><p class="muted">Releasing saves the payslips and locks the attendance for that week.</p>'
         . table(['Name', 'Days', 'Hours', 'OT', 'Basic', 'OT pay', 'Plus', 'Gross', 'Deductions', 'Net', 'Status'], $body);
     $year = (int)substr($monday, 0, 4);
@@ -182,22 +182,6 @@ function page_inquiries(): string
     return '<h2>Project inquiries</h2>' . table(['Date', 'Name', 'Phone', 'Email', 'Address', 'Message', 'Status', ''], array_map(fn($i) => [h(substr($i['created_at'], 0, 10)), h($i['name']), h($i['phone']), h($i['email']), h($i['address']), nl2br(h($i['message'])), badge($i['status']),
         ($i['status'] === 'new' ? button('Handled', 'inquiry_done', ['id' => $i['id']]) : '') . button('Delete', 'inquiry_delete', ['id' => $i['id']], 'quiet', 'Delete?')], rows('SELECT * FROM inquiries ORDER BY id DESC LIMIT 300')), 'No inquiries yet.');
 }
-function project_form(?array $p): string
-{
-    $lines = implode("\n", array_map(fn($m) => implode(', ', $m), json_decode($p['materials'] ?? '[]', true) ?: []));
-    return form_open('project', ['id' => $p['id'] ?? 0]) . '<h3>' . h($p['name'] ?? 'New project') . '</h3>' . field('Name', 'name', $p['name'] ?? '') . field('Location', 'location', $p['location'] ?? '') . field('Stage', 'stage', $p['stage'] ?? '')
-        . field('Progress %', 'progress', $p['progress'] ?? 0, 'number', 'required min="0" max="100"') . field('Materials, one per line: name, used, planned, unit', 'materials', $lines, 'textarea', '') . '<button>Save project</button></form>';
-}
-function page_website(): string
-{
-    $o = '<h2>Website</h2><div class="grid">' . form_open('site_text') . '<h3>Landing page text</h3>' . field('Company name', 'company', setting('company')) . field('Headline', 'hero_title', setting('hero_title'))
-        . field('Introduction', 'hero_text', setting('hero_text'), 'textarea') . field('Phone', 'phone', setting('phone')) . field('Email', 'email', setting('email')) . field('Address', 'address', setting('address')) . '<button>Save page</button></form>';
-    $o .= form_open('news', [], true) . '<h3>Post an update</h3>' . field('Title', 'title') . field('Text', 'body', '', 'textarea') . field('Picture (optional)', 'image', '', 'file', 'accept="image/jpeg,image/png"') . '<button>Publish</button></form></div>';
-    $o .= '<h3>Published updates</h3>' . table(['Date', 'Title', ''], array_map(fn($n) => [h(substr($n['created_at'], 0, 10)), h($n['title']), button('Remove', 'news_delete', ['id' => $n['id']], 'quiet', 'Remove?')], rows('SELECT * FROM news ORDER BY id DESC')));
-    $o .= '<h3>Projects</h3><div class="grid">';
-    foreach (rows('SELECT * FROM projects ORDER BY id') as $p) $o .= '<div>' . project_form($p) . button('Delete project', 'project_delete', ['id' => $p['id']], 'quiet', 'Delete?') . '</div>';
-    return $o . '<div>' . project_form(null) . '</div></div>';
-}
 function page_logs(): string
 {
     $sql = 'SELECT * FROM logs' . (is_dev() ? '' : " WHERE user_id NOT IN (SELECT id FROM users WHERE role = 'developer')") . ' ORDER BY id DESC LIMIT 300';
@@ -210,5 +194,24 @@ function page_system(): string
     $o .= '<h3>Colors</h3>' . field('Main color', 'accent', setting('accent'), 'color') . field('Night background', 'night_bg', setting('night_bg'), 'color') . field('Day background', 'day_bg', setting('day_bg'), 'color')
         . '<p class="muted">Keep the night background dark and the day background light so text stays readable.</p>'
         . '<h3>Lock</h3><label class="check"><input type="checkbox" name="locked" value="1"' . (setting('locked') === '1' ? ' checked' : '') . '> Lock the whole system (only the developer can use it)</label><button>Save system settings</button></form>';
-    return $o . '<div class="card"><h3>All users</h3><p><a class="btn" href="index.php?p=people">See, create and manage all accounts</a></p><p class="muted">Use "Log in as" on a person to do anything they can do.</p></div></div>';
+    return $o . '<div class="card"><h3>All users</h3><p><a class="btn" href="index.php?p=people">See, create and manage all accounts</a></p><p class="muted">Use "Log in as" on a person to do anything they can do.</p></div>'
+        . '<div class="card"><h3>Home page</h3><p><a class="btn" href="index.php?p=home">View the home page</a></p><p><a class="btn quiet" href="index.php?p=website">Edit the website</a></p></div></div>' . button_form();
+}
+
+function button_form(): string
+{
+    $map = hidden_map();
+    $o = '<h3>Hide buttons</h3><p class="muted">Tick a box to hide that button for that role. Hidden buttons also stop working for that role. The developer always sees everything.</p>'
+        . form_open('hide_buttons') . '<div class="scroll"><table class="hide"><thead><tr><th>Button</th>';
+    foreach (HIDE_ROLES as $label) $o .= '<th>' . $label . '</th>';
+    $o .= '</tr></thead><tbody>';
+    foreach (BUTTON_LIST as $group => $buttons) {
+        $o .= '<tr><th colspan="4">' . h($group) . '</th></tr>';
+        foreach ($buttons as $key => $label) {
+            $o .= '<tr><td>' . h($label) . '</td>';
+            foreach (HIDE_ROLES as $role => $name) $o .= '<td><input type="checkbox" name="hide[' . $role . '][]" value="' . $key . '" aria-label="Hide ' . h($label) . ' for ' . $name . '"' . (in_array($key, $map[$role] ?? [], true) ? ' checked' : '') . '></td>';
+            $o .= '</tr>';
+        }
+    }
+    return $o . '</tbody></table></div><button>Save buttons</button></form>';
 }

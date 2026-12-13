@@ -81,7 +81,8 @@ function pdf_payslip(array $u, string $monday): string
         $n('TOTAL DEDUCTIONS', $p['total_ded']), '', $n('NET PAY (PHP)', $p['net']), '', 'Date       Hours     OT   Daily rate    OT rate'];
     foreach (days_between((int)$u['id'], $monday, add_days($monday, 6)) as $a)
         $lines[] = $a['work_date'] . pdf_pad(number_format((float)$a['hours'], 2), 7, true) . pdf_pad(number_format((float)$a['ot_hours'], 2), 7, true)
-            . pdf_pad(number_format((float)$a['daily_rate'], 2), 13, true) . pdf_pad(number_format((float)$a['ot_rate'], 2), 11, true);
+            . pdf_pad(number_format((float)$a['daily_rate'], 2), 13, true) . pdf_pad(number_format((float)$a['ot_rate'], 2), 11, true)
+            . ((int)($a['mult'] ?? 1) > 1 ? ((int)$a['mult'] === 2 ? '   DOUBLE PAY' : '   TRIPLE PAY') : '');
     array_push($lines, '', 'Received by: ______________________      Date: ____________');
     return pdf_build($lines);
 }

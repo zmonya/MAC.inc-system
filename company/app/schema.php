@@ -59,4 +59,32 @@ function upgrade(PDO $db): void
         // Weeks now start on Sunday instead of Monday.
         $db->exec('UPDATE payslips SET week_start = DATE_SUB(week_start, INTERVAL 1 DAY) WHERE DAYOFWEEK(week_start) = 2');
     }
+
+    // ---------- version 3: website editor, photos, double pay, projects, inventory ----------
+    $add = function (string $t, string $c, string $def) use ($db, $has) { if (!$has($t, $c)) $db->exec("ALTER TABLE $t ADD $c $def"); };
+    $make = fn(string $t, string $cols) => $db->exec("CREATE TABLE IF NOT EXISTS $t ($cols) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4");
+    $id = 'id INT UNSIGNED AUTO_INCREMENT PRIMARY KEY';
+    $add('attendance', 'mult', 'TINYINT NOT NULL DEFAULT 1');
+    $make('photos', "$id, kind VARCHAR(10) NOT NULL, ref_id INT UNSIGNED NOT NULL, name VARCHAR(80) NOT NULL, sort INT NOT NULL DEFAULT 0, INDEX(kind, ref_id)");
+    $hadSection = $has('news', 'section');
+    $add('news', 'section', "VARCHAR(20) NOT NULL DEFAULT 'projects'");
+    $add('news', 'link', "VARCHAR(300) NOT NULL DEFAULT ''");
+    $add('news', 'pinned', 'TINYINT NOT NULL DEFAULT 0');
+    $add('news', 'sort', 'INT NOT NULL DEFAULT 0');
+    // Pictures of earlier updates move to the photos table.
+    if (!$hadSection) $db->exec("INSERT INTO photos (kind, ref_id, name) SELECT 'post', id, image FROM news WHERE image <> ''");
+    $add('projects', 'description', "VARCHAR(3000) NOT NULL DEFAULT ''");
+    $add('projects', 'link', "VARCHAR(300) NOT NULL DEFAULT ''");
+    $add('projects', 'team_id', 'INT UNSIGNED NULL');
+    $add('projects', 'target_date', 'DATE NULL');
+    $add('projects', 'pinned', 'TINYINT NOT NULL DEFAULT 0');
+    $add('projects', 'sort', 'INT NOT NULL DEFAULT 0');
+    $add('projects', 'visible', 'TINYINT NOT NULL DEFAULT 1');
+    $make('project_updates', "$id, project_id INT UNSIGNED NOT NULL, user_id INT UNSIGNED NOT NULL, body VARCHAR(2000) NOT NULL, stage VARCHAR(60) NOT NULL, progress INT NOT NULL, created_at DATETIME NOT NULL, INDEX(project_id)");
+    $make('inv_items', "$id, name VARCHAR(120) NOT NULL, description VARCHAR(2000) NOT NULL DEFAULT '', unit VARCHAR(20) NOT NULL DEFAULT 'pcs', created_by INT UNSIGNED NOT NULL, created_at DATETIME NOT NULL");
+    $make('inv_stock', 'item_id INT UNSIGNED NOT NULL, boss_id INT UNSIGNED NOT NULL, qty DECIMAL(12,2) NOT NULL, PRIMARY KEY(item_id, boss_id)');
+    $make('inv_moves', "$id, item_id INT UNSIGNED NOT NULL, boss_id INT UNSIGNED NOT NULL, qty DECIMAL(12,2) NOT NULL, project_id INT UNSIGNED NULL, reason VARCHAR(200) NOT NULL DEFAULT '', user_id INT UNSIGNED NOT NULL, created_at DATETIME NOT NULL, INDEX(item_id), INDEX(project_id)");
+    $make('inv_requests', "$id, project_id INT UNSIGNED NOT NULL, user_id INT UNSIGNED NOT NULL, needed_by DATE NULL, note VARCHAR(300) NOT NULL DEFAULT '', status VARCHAR(10) NOT NULL, decided_by INT UNSIGNED NULL, decided_at DATETIME NULL, created_at DATETIME NOT NULL");
+    $make('inv_lines', "$id, request_id INT UNSIGNED NOT NULL, item_id INT UNSIGNED NOT NULL, qty DECIMAL(12,2) NOT NULL, INDEX(request_id)");
+    $make('receipts', "$id, project_id INT UNSIGNED NULL, boss_id INT UNSIGNED NULL, amount DECIMAL(12,2) NOT NULL, receipt_date DATE NOT NULL, note VARCHAR(300) NOT NULL DEFAULT '', user_id INT UNSIGNED NOT NULL, created_at DATETIME NOT NULL");
 }

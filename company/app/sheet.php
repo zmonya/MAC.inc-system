@@ -37,7 +37,9 @@ function sheet(array $people, string $start, ?array $salary = null, string $edit
         . '<tr><th colspan="' . $span . '" class="t3"><span>DATE: ' . h($range . ($title ? '    ' . strtoupper($title) : '')) . '</span></th></tr><tr class="h"><th class="name">NAME</th>';
     foreach ($dates as $d) {
         $red = in_array(date('w', strtotime($d)), ['0', '6'], true) ? ' class="red"' : '';
-        $o .= "<th$red title=\"$d\">" . strtoupper(date('D', strtotime($d))) . ' ' . (int)substr($d, 8) . "</th><th$red>OT</th>";
+        // The boss can make a whole day double or triple pay for everyone shown.
+        $all = $edit === 'boss' && $d <= today() ? '<select class="dayall" data-day="' . $d . '" aria-label="Pay for everyone on ' . $d . '" title="Pay for everyone on this day"><option value="">pay</option><option value="1">×1</option><option value="2">×2</option><option value="3">×3</option></select>' : '';
+        $o .= "<th$red title=\"$d\">" . strtoupper(date('D', strtotime($d))) . ' ' . (int)substr($d, 8) . "$all</th><th$red>OT</th>";
     }
     $heads = $money ? ['TOTAL OF OT', 'OT AMOUNT', 'TOTAL AMOUNT OT', 'PLUS 50', 'TOTAL ATTENDANCE', 'RATE', 'TOTAL SALARY', 'DEDUCTION', 'FINAL SALARY'] : ['TOTAL OF OT', 'TOTAL ATTENDANCE'];
     foreach ($heads as $head) $o .= '<th>' . $head . '</th>';
@@ -55,14 +57,15 @@ function sheet(array $people, string $start, ?array $salary = null, string $edit
         $o .= '<tr><td class="name" title="' . h($u['name']) . '">' . h($u['name']) . '</td>';
         foreach ($dates as $d) {
             $a = $records[$d] ?? null;
-            $mark = ''; $ot = '';
+            $mark = ''; $ot = ''; $mult = 1;
             if ($a) {
+                $mult = max(1, (int)($a['mult'] ?? 1));
                 $v = day_value($a);
                 $mark = $v > 0 ? num($v) : ((float)$a['ot_hours'] > 0 ? '' : 'X');
                 $ot = (float)$a['ot_hours'] > 0 ? num($a['ot_hours']) : '';
             }
             $c = $pending[$d] ?? null;
-            $class = '';
+            $class = $mult > 1 ? " class=\"x$mult\" title=\"" . ($mult === 2 ? 'Double' : 'Triple') . ' pay"' : '';
             if ($c) {                                   // show what is waiting for approval in yellow
                 $class = ' class="pending" title="A 4man change is waiting for approval"';
                 if ($edit === 'foreman' && $c['day_value'] !== null) $mark = (float)$c['day_value'] > 0 ? num($c['day_value']) : 'X';
@@ -71,12 +74,16 @@ function sheet(array $people, string $start, ?array $salary = null, string $edit
             $x = $mark === 'X' ? ' x' : '';
             if ($open && $d <= today()) {
                 $editable = true;
-                $options = ['' => '', '3' => '3', '2' => '2', '1' => '1', '0.5' => '0.5', 'X' => 'X'];
+                $options = ['' => '', '1' => '1', '0.5' => '0.5', 'X' => 'X'];
+                if ($edit === 'boss') {
+                    $options += ['1x2' => '1 ×2', '1x3' => '1 ×3', '0.5x2' => '½ ×2', '0.5x3' => '½ ×3'];
+                    if ($mult > 1 && $mark !== '' && $mark !== 'X') $mark .= "x$mult";
+                }
                 if ($mark !== '' && !isset($options[$mark])) $options = [$mark => $mark] + $options;
                 $o .= "<td$class><select class=\"$x\" aria-label=\"" . h($u['name'] . ' ' . $d) . "\" data-k=\"$id|day|$d\" data-orig=\"" . h($mark) . '">';
                 foreach ($options as $value => $label) $o .= '<option value="' . h($value) . '"' . ((string)$value === $mark ? ' selected' : '') . '>' . h($label) . '</option>';
                 $o .= "</select></td><td$class><input type=\"number\" min=\"0\" max=\"16\" step=\"0.25\" aria-label=\"OT " . h($u['name'] . ' ' . $d) . "\" data-k=\"$id|ot|$d\" data-orig=\"$ot\" value=\"$ot\"></td>";
-            } else $o .= "<td$class><span class=\"$x\">" . h($mark) . "</span></td><td$class>$ot</td>";
+            } else $o .= "<td$class><span class=\"$x\">" . h($mark) . ($mult > 1 && $mark !== '' ? "<sup>×$mult</sup>" : '') . "</span></td><td$class>$ot</td>";
         }
         $o .= '<td>' . num($p['ot_hours']) . '</td>';
         if (!$money) { $o .= '<td>' . num($p['days']) . '</td></tr>'; continue; }
@@ -96,9 +103,10 @@ function sheet(array $people, string $start, ?array $salary = null, string $edit
     if ($money) $o .= '<tfoot><tr><td class="name">TOTAL</td><td colspan="20"></td><td class="tot">' . money($sum['gross']) . '</td><td class="tot">' . money($sum['total_ded']) . '</td><td class="tot">' . money($sum['net']) . '</td></tr></tfoot>';
     $o .= '</table>';
     $wrap = '<div class="xlwrap" tabindex="0">' . $o . '</div>';
+    if ($money) $wrap .= '<div class="actions" data-btn="save_image"><button type="button" class="quiet" data-shot="' . h('salary-' . $start) . '">Save as image</button></div>';
     if (!$editable) return $wrap;
-    return form_open('sheet', ['changes' => ''], false, 'sheetform') . $wrap . '<div class="actions"><button>' . ($edit === 'boss' ? 'Save sheet' : 'Send changes to boss') . '</button>'
-        . '<span class="muted">1 = whole day, 0.5 = half day, X = absent. The number beside a day is OT hours. Totals update after saving.</span></div></form>';
+    return form_open('sheet', ['changes' => ''], false, 'sheetform') . $wrap . '<div class="actions"><button data-btn="act:sheet">' . ($edit === 'boss' ? 'Save sheet' : 'Send changes to boss') . '</button>'
+        . '<span class="muted">1 = whole day, 0.5 = half day, X = absent. The number beside a day is OT hours.' . ($edit === 'boss' ? ' ×2 = double pay, ×3 = triple pay (day pay only).' : '') . ' Totals update after saving.</span></div></form>';
 }
 
 // Every week that ends in the month, one sheet under another, then the month's totals.

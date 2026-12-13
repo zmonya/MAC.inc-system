@@ -1,0 +1,98 @@
+/* Public website: one screen, side menu, numbered pages. */
+body.site{display:flex;flex-direction:column;height:100vh;height:100dvh;min-height:0;overflow:hidden}
+.site header.side{flex:none;z-index:5}
+.stage{flex:1;min-height:0;min-width:0;display:flex;flex-direction:column;padding:10px 14px;gap:8px;position:relative}
+.view{flex:1;min-height:0;display:flex;flex-direction:column}
+.view[hidden]{display:none}
+.view h2{margin:0 0 8px;font-size:1.4rem}
+.cards{flex:1;min-height:0;display:grid;grid-template-columns:repeat(var(--per,1),minmax(0,1fr));grid-template-rows:minmax(0,1fr);gap:14px}
+.cards>[hidden]{display:none}
+.post{display:flex;flex-direction:column;min-height:0;min-width:0;overflow:hidden;padding:0;animation:rise .35s ease-out;transition:transform .2s,border-color .2s}
+.post:hover{transform:translateY(-3px);border-color:var(--red,#c40f1b)}
+.post .body{flex:0 1 auto;padding:10px 14px;min-height:0;overflow:auto}
+.post.nopic .body{flex:1}
+.post h3{margin:4px 0}
+.post .body p{margin:4px 0}
+.post .actions{margin:8px 0 0}
+.clamp{display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical;overflow:hidden}
+.nopic .clamp{-webkit-line-clamp:8}
+.slider{flex:1 1 0;min-height:110px;position:relative;background:#000}
+.slider img{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;cursor:zoom-in}
+.slider button{position:absolute;top:50%;transform:translateY(-50%);min-height:40px;width:40px;padding:0;border-radius:50%;background:rgba(0,0,0,.6);font-size:1.5rem}
+.slider .prev{left:8px}.slider .next{right:8px}
+.slider .count{position:absolute;right:8px;bottom:8px;background:rgba(0,0,0,.65);color:#fff;border-radius:20px;padding:1px 10px;font-size:.8rem}
+.detail{padding:16px}
+.detail p{white-space:normal}
+.contact{overflow:auto;align-content:start}
+[data-home]{justify-content:stretch}
+[data-home] .hero{padding:0;max-width:none;animation:rise .5s ease-out}
+[data-home] .hero h1{font-size:clamp(1.8rem,5vw,3.2rem)}
+.pager{flex:none;display:flex;justify-content:center;align-items:center;flex-wrap:wrap;gap:6px;min-height:44px}
+.pager button{min-width:42px;padding:6px 10px;background:transparent;color:var(--ink);border:1px solid var(--line)}
+.pager button[aria-current]{background:var(--red,#c40f1b);border-color:var(--red,#c40f1b);color:#fff}
+.pager button:disabled{opacity:.35;cursor:default}
+.social{display:flex;flex-wrap:wrap;gap:6px;margin:12px 0}
+header.side .social a{border:1px solid rgba(255,255,255,.45);border-radius:20px;padding:4px 12px;font-size:.85rem}
+header.side nav a.pinned{background:var(--red,#c40f1b);font-weight:800}
+header.side nav a.pinned[aria-current]{box-shadow:inset 0 0 0 2px #fff}
+.stage>.flash{margin:0;transition:opacity .4s}
+@keyframes rise{from{transform:translateY(10px);opacity:.4}to{transform:none;opacity:1}}
+@media (prefers-reduced-motion:reduce){.post,[data-home] .hero{animation:none;transition:none}}
+@media (min-width:900px){
+  body.site{flex-direction:row}
+  .site header.side{width:230px;height:100%;border-bottom:0;border-right:4px solid var(--red,#c40f1b);overflow:auto}
+  .site .menubtn{display:none}
+  .site header.side nav{display:flex;max-height:none;overflow:visible}
+  .stage{padding:18px 24px}
+  [data-home]{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.1fr);grid-template-rows:minmax(0,1fr);gap:24px}
+  [data-home]:not([hidden]){display:grid}
+  [data-home] .hero{align-self:center}
+  [data-home] .cards{height:100%}
+}
+/* A very short screen (a phone lying sideways) may scroll, so nothing is cut off. */
+@media (max-height:480px){body.site{height:auto;min-height:100dvh;overflow:auto}.stage{min-height:460px}.site header.side{height:auto}}
+/* Without JavaScript everything is shown and scrolls. */
+html:not(.js) body.site{height:auto;overflow:auto}
+html:not(.js) .cards{display:block}
+
+/* ---------- editor ---------- */
+.builder{display:grid;gap:16px;align-items:start}
+@media (min-width:1100px){.builder{grid-template-columns:220px minmax(0,1fr)}}
+.menuedit{background:var(--head);color:#fff;display:grid;gap:4px}
+.menuedit a{color:#fff;text-decoration:none;padding:8px 10px;border-radius:4px;display:block;flex:1}
+.menuedit a[aria-current]{background:var(--red,#c40f1b)}
+.menuedit .list{display:grid;gap:4px}
+.menuedit .list>div{display:flex;align-items:center;gap:4px}
+.menuedit .list>div.off a{opacity:.5;text-decoration:line-through}
+.menuedit button.quiet{color:#fff}
+.canvas{display:grid;gap:14px;min-width:0}
+.canvas .cards{grid-template-columns:repeat(auto-fill,minmax(min(100%,280px),1fr));grid-template-rows:none;align-items:start}
+.card.edit{display:grid;gap:6px;align-content:start;min-width:0}
+.tools{display:flex;flex-wrap:wrap;gap:4px}
+.tools button{min-height:34px;padding:4px 8px;font-size:.8rem}
+.tools button.on{border-color:var(--red,#c40f1b);color:var(--red,#c40f1b)}
+.grip{cursor:grab;touch-action:none;user-select:none}
+[data-handle]{touch-action:none;user-select:none;cursor:grab}
+.thumbs figure .x{position:absolute;top:-6px;right:-6px;width:26px;height:26px;min-height:26px;padding:0;border-radius:50%}
+.dragging{opacity:.55;outline:2px dashed var(--red,#c40f1b)}
+.ed{border:1px dashed transparent;border-radius:4px;padding:2px 4px;min-width:40px;white-space:pre-wrap;overflow-wrap:anywhere;cursor:text}
+span.ed{display:inline-block}
+.ed:hover{border-color:var(--line)}
+.ed:focus{border-color:var(--red,#c40f1b);background:var(--field);outline:0}
+.ed:empty::before{content:attr(data-hint);color:var(--mute);font-style:italic}
+h1.ed{font-size:clamp(1.6rem,4vw,2.6rem)}
+.logoedit{display:flex;flex-wrap:wrap;gap:14px;align-items:center}
+.logoedit img{width:90px;height:90px;object-fit:contain;background:#000;border-radius:6px;padding:6px}
+.colors{display:flex;flex-wrap:wrap;gap:14px}
+.colors input{width:90px}
+.saved{position:sticky;top:8px;z-index:4;font-weight:700;min-height:1.5em;margin:0}
+.saved:not(:empty){background:var(--card);border:2px solid #1d7a3a;border-radius:4px;padding:6px 12px}
+.saved.bad{border-color:var(--red,#c40f1b)}
+/* Small phones: the long text moves into "Details" so the buttons always fit. */
+@media (max-height:700px) and (max-width:480px){
+  .site .post:not(.nopic) .body>.clamp,.site .post:not(.nopic) .body>.muted{display:none}
+  .site .slider{min-height:70px}
+  .site .post .body{padding:6px 10px}
+  .site .view h2{font-size:1.15rem;margin-bottom:4px}
+  .site .stage{padding:6px 10px;gap:4px}
+}
