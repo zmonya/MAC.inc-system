@@ -171,3 +171,6 @@ dialog.crop.round .cropbox::after{content:"";position:absolute;inset:0;border-ra
 form.plan{display:flex;gap:6px;margin-top:4px}
 form.plan input{width:100px}
 form.plan button{min-height:36px;padding:4px 12px}
+.card.cabalance{background:#c40f1b;border-color:#c40f1b;color:#fff;max-width:420px;margin-bottom:14px}
+.card.cabalance strong{display:block;font-size:2rem;font-variant-numeric:tabular-nums}
+.card.cabalance small{color:#fff}

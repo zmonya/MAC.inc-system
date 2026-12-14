@@ -147,11 +147,10 @@ function act_request(): void
 {
     $u = own_worker();
     $type = in_text('type', 10);
-    if (!in_array($type, ['salary', 'ot', 'recheck', 'advance'], true)) throw new AppError('Unknown request.');
+    if (!in_array($type, ['salary', 'ot', 'recheck'], true)) throw new AppError('Unknown request.');
     need_feature($type . '_requests');
     $date = null; $amount = null; $hours = null; $boss = null;
     if ($type === 'salary') $amount = in_num('amount', 1, 100000);
-    elseif ($type === 'advance') { $amount = in_num('amount', 1, 100000); $boss = boss_id(in_int('boss_id')); }
     else {
         $date = in_date('work_date');
         if ($date > today()) throw new AppError('Choose today or a past date.');
@@ -207,7 +206,6 @@ function act_sheet(): void
     db()->beginTransaction();
     foreach ($days as $uid => $dates) {
         $u = person((int)$uid);
-        if (!$boss && $u['role'] !== 'crew' && (int)$u['id'] !== (int)me()['id']) throw new AppError('A 4man can only edit crew attendance and their own.');
         foreach ($dates as $date => $c) {
             apply_cell((int)$uid, $date, $c['value'] ?? null, $c['ot'] ?? null, $c['mult'] ?? null);
             if (!$boss) {

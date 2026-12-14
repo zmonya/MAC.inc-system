@@ -54,7 +54,7 @@ function page_pay(): string
     $monthly = get_str('view') === 'month';
     $monday = picked_week();
     $pay = feature('payslips');
-    $o = '<h2>My attendance and pay</h2>' . sheet_picker('pay', $monday);
+    $o = '<h2>My attendance and pay</h2>' . advance_balance((int)$u['id']) . sheet_picker('pay', $monday);
     $show = $pay ? null : [];
     $o .= $monthly ? month_sheets([$u], picked_month(), $show) : sheet([$u], $monday, $show);
     if ($pay) {
@@ -87,6 +87,15 @@ function payslip_picker(string $week): string
     return '<h3 id="payslip">Payslip breakdown</h3><p class="muted">Week ' . h($week) . ' to ' . h(add_days($week, 6)) . '</p><div class="actions">'
         . $nav(add_days($week, -7), '&larr; Previous week') . ($week < week_start(today()) ? $nav(add_days($week, 7), 'Next week &rarr;') . $nav(week_start(today()), 'This week') : '') . '</div>';
 }
+// What the person still has to pay back, in red at the top of My pay.
+function advance_balance(int $userId): string
+{
+    $all = ca_summary($userId);
+    $total = array_sum(array_column($all, 'balance'));
+    $per = [];
+    foreach ($all as $boss => $a) if ($a['balance'] > 0.004) $per[] = h(name_of($boss)) . ': ' . money($a['balance']);
+    return '<div class="card cabalance">Cash advance balance<strong>' . money($total) . '</strong>' . ($per ? '<small>' . implode(' &middot; ', $per) . '</small>' : '<small>Nothing to pay.</small>') . '</div>';
+}
 function salary_history_table(int $id): string
 {
     return table(['From', 'Daily rate', 'OT per hour', 'Reason', 'Changed by', 'Changed on'], array_map(fn($s) => [h($s['effective']), money($s['daily_rate']), money($s['ot_rate']),
@@ -108,7 +117,6 @@ function page_requests(): string
     if (feature('salary_requests')) $o .= form_open('request', ['type' => 'salary']) . '<h3>Ask for a salary increase</h3>' . field('Daily rate you ask for (₱)', 'amount', '', 'number', 'required min="1" step="0.01"') . field('Reason', 'reason', '', 'textarea') . '<button>Send request</button></form>';
     if (feature('ot_requests')) $o .= form_open('request', ['type' => 'ot']) . '<h3>Request OT pay</h3>' . field('Date worked', 'work_date', today(), 'date') . field('OT hours', 'hours', '', 'number', 'required min="0.25" max="16" step="0.25"') . field('Work done', 'reason', '', 'textarea') . '<button>Send request</button></form>';
     if (feature('recheck_requests')) $o .= form_open('request', ['type' => 'recheck']) . '<h3>Ask to recheck attendance</h3>' . field('Date', 'work_date', today(), 'date') . field('What is wrong?', 'reason', '', 'textarea') . '<button>Send request</button></form>';
-    if (feature('advance_requests')) $o .= advance_request_form();
     $o .= '</div><h3>My requests</h3>';
     return $o . table(['Sent', 'Type', 'Details', 'Reason', 'Status', 'Boss note', ''], array_map(fn($r) => [h(substr($r['created_at'], 0, 10)), h(REQUEST_NAMES[$r['type']]), request_detail($r),
         h($r['reason']), badge($r['status']), h($r['decision_note']), $r['status'] === 'pending' ? button('Cancel', 'cancel_request', ['id' => $r['id']], 'quiet') : ''],
@@ -126,7 +134,6 @@ function page_profile(): string
         ? '<p class="muted">' . ($waiting ? 'Waiting for approval: ' . h($waiting) : 'The boss or a 4man must approve a new name.') . '</p><button>Ask to change name</button></form>' : '<button>Change name</button></form>');
     if (feature('photos')) $o .= form_open('photo', [], true) . '<h3>Profile photo</h3>' . field('Choose a picture, then move and zoom it', 'photo', '', 'file', 'required accept="image/jpeg,image/png" data-crop="profile"') . '<button>Upload photo</button></form>';
     $worker = in_array($u['role'], ['crew', 'foreman'], true);
-    if ($worker && feature('advance_requests')) $o .= advance_request_form();
     $o .= form_open('profile') . '<h3>My details, GCash and benefit numbers</h3>' . profile_inputs($u) . '<button>Save details</button></form>';
     return $o . password_form() . '</div>' . ($worker ? '<h3>My cash advance</h3>' . advance_history((int)$u['id']) : '');
 }
@@ -196,22 +203,20 @@ function page_crew(): string
 {
     $me = (int)me()['id'];
     $mine = team_crew_ids($me);
-    $teams = is_dev() ? rows('SELECT * FROM teams ORDER BY name') : rows('SELECT t.* FROM teams t JOIN team_members m ON m.team_id = t.id WHERE m.user_id = ? ORDER BY t.name', [$me]);
-    $pick = get_str('team', $teams ? (string)$teams[0]['id'] : 'all');
+    // The 4man sees and edits everyone's attendance, like the boss.
+    $teams = rows('SELECT * FROM teams ORDER BY name');
+    $pick = get_str('team', 'all');
     $team = null;
     foreach ($teams as $t) if ((string)$t['id'] === $pick) $team = $t;
     $people = staff();
     if ($team) { $ids = team_member_ids((int)$team['id']); $people = array_values(array_filter($people, fn($u) => in_array((int)$u['id'], $ids, true))); }
-    else $people = array_values(array_filter($people, fn($u) => $u['role'] === 'crew'));
-    // A 4man always sees his or her own row here, also without a team.
-    if (me()['role'] === 'foreman' && !in_array($me, array_map(fn($u) => (int)$u['id'], $people), true)) array_unshift($people, me());
     $monday = picked_week();
-    $options = array_column($teams, 'name', 'id') + ['all' => 'All crew'];
-    $o = '<h2>Team attendance</h2>' . sheet_picker('crew', $monday, $options, $team ? $team['id'] : 'all');
+    $options = ['all' => 'Everyone'] + array_column($teams, 'name', 'id');
+    $o = '<h2>Attendance</h2>' . sheet_picker('crew', $monday, $options, $team ? $team['id'] : 'all');
     // A 4man sees salary only for the crew in his or her own teams.
     $salary = !feature('payslips') ? [] : (is_dev() ? null : array_merge($mine, [$me]));
     $edit = feature('foreman_attendance') ? 'foreman' : '';
-    $title = $team ? $team['name'] . ($team['site'] ? ' / ' . $team['site'] : '') : 'All crew';
+    $title = $team ? $team['name'] . ($team['site'] ? ' / ' . $team['site'] : '') : 'All crew and 4man';
     $o .= get_str('view') === 'month' ? month_sheets($people, picked_month(), $salary, $title) : sheet($people, $monday, $salary, $edit, $title);
     if (feature('pdf') && me()['role'] === 'foreman') $o .= '<p data-btn="ui:pdf"><a class="btn" href="index.php?pdf=team&amp;week=' . h($monday) . '">Salary of my crew (PDF)</a></p>';
 
@@ -247,11 +252,6 @@ function page_equipment(): string
 }
 
 function active_bosses(): array { return array_column(rows("SELECT id, name FROM users WHERE role = 'boss' AND status = 'active' ORDER BY name"), 'name', 'id'); }
-function advance_request_form(): string
-{
-    return form_open('request', ['type' => 'advance']) . '<h3>Ask for a cash advance</h3>' . select('From which boss', 'boss_id', active_bosses())
-        . field('Amount (₱)', 'amount', '', 'number', 'required min="1" step="0.01"') . field('Reason', 'reason', '', 'textarea') . '<button>Send request</button></form>';
-}
 // What one person has taken, kept apart for each boss.
 function advance_history(int $userId, bool $canDelete = false): string
 {
