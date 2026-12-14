@@ -102,15 +102,18 @@
     document.addEventListener('change', function (e) {
       var input = e.target;
       if (input.type !== 'file' || !input.files.length || input.closest('.editor')) return;
-      var form = input.form, files = Array.prototype.slice.call(input.files);
+      var form = input.form, files = Array.prototype.slice.call(input.files), kind = input.getAttribute('data-crop') || 'record';
       if (files.length > 10) { window.alert('Add at most 10 pictures at a time. You can add more after saving.'); files = files.slice(0, 10); }
+      var zone = input.closest('[data-drop]'), label = zone && zone.querySelector('span');
+      if (label && !label.getAttribute('data-first')) label.setAttribute('data-first', label.textContent);
       if (form) form.setAttribute('data-busy', '1');
-      Promise.all(files.map(function (f) { return window.shrinkPicture(f, 1600, false); })).then(function (small) {
+      window.cropPictures(files, kind).then(function (ready) {
         var dt = new DataTransfer();
-        small.forEach(function (f) { dt.items.add(f); });
+        (ready || []).forEach(function (f) { dt.items.add(f); });
         input.files = dt.files;
-        var zone = input.closest('[data-drop]');
-        if (zone) zone.querySelector('span').textContent = small.length + (small.length === 1 ? ' picture ready' : ' pictures ready');
+        var count = input.files.length;
+        if (label) label.textContent = count ? count + (count === 1 ? ' picture ready' : ' pictures ready') : label.getAttribute('data-first');
+        if (kind === 'profile') showNewPhoto(input);
         if (form) form.removeAttribute('data-busy');
       });
     });
@@ -157,6 +160,127 @@
       document.querySelectorAll('form[data-sent]').forEach(function (f) { f.removeAttribute('data-sent'); });
     });
   });
+
+  function showNewPhoto(input) {
+    var form = input.form, preview = form.querySelector('.croppreview');
+    if (!input.files.length) { if (preview) preview.remove(); return; }
+    if (!preview) preview = form.insertBefore(document.createElement('img'), input.closest('label').nextSibling);
+    preview.className = 'avatar croppreview'; preview.alt = 'Your new photo'; preview.src = URL.createObjectURL(input.files[0]);
+  }
+
+  // Cropping: every picture can be moved and zoomed into a shape before it is uploaded.
+  // shape = width / height, 0 = the picture's own shape.
+  var SHAPES = { photo: ['Standard', 4 / 3], wide: ['Wide', 16 / 9], banner: ['Wide', 2], square: ['Square', 1], tall: ['Tall', 3 / 4], original: ['Whole picture', 0] };
+  var KINDS = {
+    profile: { shapes: ['square'], max: 500, round: true },
+    website: { shapes: ['photo', 'wide', 'square', 'tall', 'original'], max: 1600 },
+    record: { shapes: ['original', 'photo', 'square', 'tall'], max: 1600 },          // items, receipts, reports
+    logo: { shapes: ['square', 'banner', 'original'], max: 400, png: true, fit: true }  // fit = may zoom out to show all of it
+  };
+
+  // Gives back the list of files to upload, or null when the person cancels.
+  window.cropPictures = function (files, kind) {
+    var set = KINDS[kind] || KINDS.record, out = [], rest = false;
+    return files.reduce(function (chain, file, i) {
+      return chain.then(function (going) {
+        if (!going) return false;
+        var keep = function () { return window.shrinkPicture(file, set.max, set.png).then(function (f) { out.push(f); return true; }); };
+        if (rest || !/^image\/(jpeg|png)$/.test(file.type)) return keep();
+        return cropOne(file, set, i, files.length).then(function (answer) {
+          if (answer === null) return false;
+          if (answer === 'rest') { rest = true; return keep(); }
+          out.push(answer);
+          return true;
+        });
+      });
+    }, Promise.resolve(true)).then(function (going) { return going ? out : null; });
+  };
+
+  function cropOne(file, set, index, total) {
+    return new Promise(function (done) {
+      var url = URL.createObjectURL(file), img = new Image();
+      img.onerror = function () { URL.revokeObjectURL(url); window.alert('That file is not a picture that can be used.'); done(null); };
+      img.onload = function () {
+        var box = document.createElement('dialog');
+        box.className = 'crop' + (set.round ? ' round' : '');
+        box.innerHTML = '<h3>Crop picture' + (total > 1 ? ' ' + (index + 1) + ' of ' + total : '') + '</h3><p>Drag the picture to move it. Use the bar to zoom.</p>'
+          + (set.shapes.length > 1 ? '<div class="shapes" role="group" aria-label="Shape">' + set.shapes.map(function (s) { return '<button type="button" data-shape="' + s + '">' + SHAPES[s][0] + '</button>'; }).join('') + '</div>' : '')
+          + '<div class="cropbox"><canvas aria-label="Picture preview"></canvas></div>'
+          + '<label>Zoom<input type="range" step="any"></label><div class="actions"><button type="button" data-use>Use this picture</button>'
+          + (total > 1 && index < total - 1 ? '<button type="button" class="quiet" data-rest>Keep the rest as they are</button>' : '')
+          + '<button type="button" class="quiet" data-cancel>Cancel</button></div>';
+        document.body.appendChild(box);
+        var canvas = box.querySelector('canvas'), g = canvas.getContext('2d'), range = box.querySelector('input'), answer = null;
+        var W, H, base, min, zoom, x, y;
+        function place(v, size, frame) {   // a big picture always covers the frame, a small one stays inside it
+          return size >= frame ? Math.min(0, Math.max(frame - size, v)) : Math.min(frame - size, Math.max(0, v));
+        }
+        function draw() {
+          var w = img.width * base * zoom, h = img.height * base * zoom;
+          x = place(x, w, W); y = place(y, h, H);
+          g.clearRect(0, 0, W, H);
+          if (!set.png) { g.fillStyle = '#fff'; g.fillRect(0, 0, W, H); }
+          g.drawImage(img, x, y, w, h);
+        }
+        function setZoom(z) {
+          z = Math.min(5, Math.max(min, z));
+          // Zoom around the middle of the frame.
+          x = W / 2 - (W / 2 - x) * z / zoom;
+          y = H / 2 - (H / 2 - y) * z / zoom;
+          zoom = z; range.value = z; draw();
+        }
+        function shape(name) {
+          var ratio = SHAPES[name][1] || img.width / img.height;
+          W = Math.round(ratio >= 1 ? 600 : 600 * ratio); H = Math.round(ratio >= 1 ? 600 / ratio : 600);
+          canvas.width = W; canvas.height = H;
+          box.querySelector('.cropbox').style.maxWidth = Math.min(340, Math.round(340 * ratio)) + 'px';
+          base = Math.max(W / img.width, H / img.height);
+          min = set.fit ? Math.min(W / img.width, H / img.height) / base : 1;
+          zoom = 1; x = (W - img.width * base) / 2; y = (H - img.height * base) / 2;
+          range.min = min; range.max = 5; range.value = 1;
+          box.querySelectorAll('[data-shape]').forEach(function (b) { b.setAttribute('aria-pressed', b.getAttribute('data-shape') === name); });
+          draw();
+        }
+        shape(set.shapes[0]);
+        box.querySelectorAll('[data-shape]').forEach(function (b) { b.addEventListener('click', function () { shape(b.getAttribute('data-shape')); }); });
+        range.addEventListener('input', function () { setZoom(Number(range.value)); });
+        canvas.addEventListener('wheel', function (e) { e.preventDefault(); setZoom(zoom * (e.deltaY < 0 ? 1.08 : 0.92)); }, { passive: false });
+        var fingers = {};
+        canvas.addEventListener('pointerdown', function (e) { canvas.setPointerCapture(e.pointerId); fingers[e.pointerId] = e; });
+        canvas.addEventListener('pointermove', function (e) {
+          var last = fingers[e.pointerId];
+          if (!last) return;
+          var ids = Object.keys(fingers), ratio = W / canvas.clientWidth;
+          if (ids.length === 2) {                       // two fingers: pinch to zoom
+            var other = fingers[ids[0] === String(e.pointerId) ? ids[1] : ids[0]];
+            var was = Math.hypot(last.clientX - other.clientX, last.clientY - other.clientY);
+            if (was) setZoom(zoom * Math.hypot(e.clientX - other.clientX, e.clientY - other.clientY) / was);
+          } else { x += (e.clientX - last.clientX) * ratio; y += (e.clientY - last.clientY) * ratio; draw(); }
+          fingers[e.pointerId] = e;
+        });
+        ['pointerup', 'pointercancel'].forEach(function (t) { canvas.addEventListener(t, function (e) { delete fingers[e.pointerId]; }); });
+        box.querySelector('[data-use]').addEventListener('click', function () {
+          // Save at the detail the original has, up to the largest size allowed.
+          var long = Math.max(W, H), size = Math.min(set.max, Math.max(64, Math.round(long / (base * zoom))));
+          if (set.round) size = set.max;
+          var out = document.createElement('canvas'), k = size / long, o = out.getContext('2d');
+          out.width = Math.max(1, Math.round(W * k)); out.height = Math.max(1, Math.round(H * k));
+          if (!set.png) { o.fillStyle = '#fff'; o.fillRect(0, 0, out.width, out.height); }
+          o.drawImage(img, x * k, y * k, img.width * base * zoom * k, img.height * base * zoom * k);
+          out.toBlob(function (blob) {
+            if (blob) answer = new File([blob], set.png ? 'picture.png' : 'picture.jpg', { type: blob.type });
+            box.close();
+          }, set.png ? 'image/png' : 'image/jpeg', 0.88);
+        });
+        var rest = box.querySelector('[data-rest]');
+        if (rest) rest.addEventListener('click', function () { answer = 'rest'; box.close(); });
+        box.querySelector('[data-cancel]').addEventListener('click', function () { box.close(); });
+        box.addEventListener('close', function () { URL.revokeObjectURL(url); box.remove(); done(answer); });
+        box.showModal();
+      };
+      img.src = url;
+    });
+  }
 
   // Draws the weekly sheet as it looks on screen and saves it as a PNG picture.
   function saveImage(button) {

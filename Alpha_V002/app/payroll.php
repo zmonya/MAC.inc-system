@@ -1,7 +1,7 @@
 <?php
 // All pay rules are in this file.
 // basic = daily rate x (regular hours / standard hours)     OT = OT rate x OT hours
-// week = Sunday to Saturday.  net = basic + OT + PLUS - deductions                      13th month = basic pay earned in the year / 12
+// week = Sunday to Saturday.  net = basic + OT + PLUS - benefits - cash advance deduction                      13th month = basic pay earned in the year / 12
 declare(strict_types=1);
 
 function week_start(string $date): string
@@ -131,6 +131,31 @@ function week_pay(array $u, string $monday): array
 {
     $slip = row('SELECT * FROM payslips WHERE user_id = ? AND week_start = ?', [$u['id'], $monday]);
     if ($slip) return $slip + ['released' => true];
+    $p = week_base($u, $monday);
+    $p['ca'] = ca_week($u, $monday);                       // boss id => [before, take]
+    $p['ca_deduct'] = round(array_sum(array_column($p['ca'], 'take')), 2);
+    $p['net'] = round(max(0, $p['gross'] - $p['total_ded'] - $p['ca_deduct']), 2);
+    return $p + ['released' => false];
+}
+
+// Benefits are typed per month and split over the weeks of that month. A week belongs to the
+// month of its Saturday, so a month has 4 or 5 weeks and the parts add up to the monthly amount.
+function month_weeks(string $monday): array
+{
+    $saturday = add_days($monday, 6);
+    $day = (int)substr($saturday, 8);
+    $last = (int)date('t', strtotime($saturday));
+    return [intdiv($day - 1, 7) + 1, intdiv($day - 1, 7) + 1 + intdiv($last - $day, 7)];   // [which week, weeks in month]
+}
+function week_share(float $monthly, string $monday): float
+{
+    [$k, $n] = month_weeks($monday);
+    return round(round($monthly * $k / $n, 2) - round($monthly * ($k - 1) / $n, 2), 2);
+}
+
+// The week's pay before any cash advance is taken out.
+function week_base(array $u, string $monday): array
+{
     $p = ['days' => 0.0, 'hours' => 0.0, 'ot_hours' => 0.0, 'basic' => 0.0, 'ot_pay' => 0.0];
     $full = 0;
     foreach (days_between((int)$u['id'], $monday, add_days($monday, 6)) as $a) {
@@ -147,7 +172,7 @@ function week_pay(array $u, string $monday): array
     $p['ot_pay'] = round($p['ot_pay'], 2);
     $p['gross'] = round($p['basic'] + $p['ot_pay'] + $p['plus_pay'], 2);
     $keys = ['ded_sss', 'ded_philhealth', 'ded_pagibig', 'ded_tax', 'ded_other'];
-    foreach ($keys as $k) $p[$k] = $p['gross'] > 0 ? (float)$u[$k] : 0.0;
+    foreach ($keys as $k) $p[$k] = $p['gross'] > 0 ? week_share((float)$u[$k], $monday) : 0.0;
     // A deduction typed in the sheet replaces the usual total for that week.
     if (isset($extra['deduction'])) {
         $fixed = $p['ded_sss'] + $p['ded_philhealth'] + $p['ded_pagibig'] + $p['ded_tax'];
@@ -157,8 +182,61 @@ function week_pay(array $u, string $monday): array
     $total = 0.0;
     foreach ($keys as $k) $total += $p[$k];
     $p['total_ded'] = round($total, 2);
-    $p['net'] = round(max(0, $p['gross'] - $total), 2);
-    return $p + ['released' => false];
+    return $p;
+}
+
+// ---------- cash advance ----------
+// Weeks are worked through in order, from the first advance up to the asked week, so that money
+// already deducted (or due to be deducted) in an earlier week is never taken twice.
+// Returns, for the asked week, boss id => ['before' => still owed, 'take' => deducted this week].
+function ca_week(array $u, string $week): array
+{
+    $uid = (int)$u['id'];
+    $advances = rows('SELECT boss_id, amount, advance_date FROM cash_advances WHERE user_id = ? AND advance_date <= ? ORDER BY advance_date, id', [$uid, add_days($week, 6)]);
+    if (!$advances) return [];
+    $paid = []; $paidTotal = []; $plan = [];
+    foreach (rows('SELECT * FROM ca_payments WHERE user_id = ?', [$uid]) as $r) {
+        $paid[$r['week_start']][$r['boss_id']] = (float)$r['amount'];
+        $paidTotal[$r['boss_id']] = ($paidTotal[$r['boss_id']] ?? 0) + (float)$r['amount'];
+    }
+    // Everything ever taken, also after the asked week: a later payslip may have paid a later advance.
+    $ever = array_column(rows('SELECT boss_id, SUM(amount) AS s FROM cash_advances WHERE user_id = ? GROUP BY boss_id', [$uid]), 's', 'boss_id');
+    foreach (rows('SELECT * FROM ca_plan WHERE user_id = ?', [$uid]) as $r) $plan[$r['week_start']][$r['boss_id']] = (float)$r['amount'];
+    $released = array_flip(array_column(rows('SELECT week_start FROM payslips WHERE user_id = ?', [$uid]), 'week_start'));
+    $owed = []; $i = 0; $out = [];
+    for ($w = week_start($advances[0]['advance_date']); $w <= $week; $w = add_days($w, 7)) {
+        $end = add_days($w, 6);
+        for (; $i < count($advances) && $advances[$i]['advance_date'] <= $end; $i++) {
+            $b = $advances[$i]['boss_id'];
+            $owed[$b] = ($owed[$b] ?? 0) + (float)$advances[$i]['amount'];
+        }
+        if (isset($released[$w])) {
+            foreach ($paid[$w] ?? [] as $b => $amount) $owed[$b] = round(($owed[$b] ?? 0) - $amount, 2);
+            continue;
+        }
+        if (!array_filter($owed, fn($v) => $v > 0.004)) continue;
+        $base = week_base($u, $w);
+        $room = max(0, round($base['gross'] - $base['total_ded'], 2));   // oldest boss first
+        foreach ($owed as $b => $left) {
+            // Never more than what is left after every released payslip, even a later one.
+            $left = max(0, min($left, round((float)($ever[$b] ?? 0) - ($paidTotal[$b] ?? 0), 2)));
+            $take = round(max(0, min($left, $room, $plan[$w][$b] ?? $left)), 2);
+            if ($w === $week && $left > 0) $out[$b] = ['before' => $left, 'take' => $take];
+            $owed[$b] = round($owed[$b] - $take, 2);
+            $room = round($room - $take, 2);
+        }
+    }
+    return $out;
+}
+// Totals for one person, per boss: taken, deducted in released payslips, still to pay.
+function ca_summary(int $userId): array
+{
+    $out = [];
+    foreach (rows('SELECT boss_id, SUM(amount) AS s FROM cash_advances WHERE user_id = ? GROUP BY boss_id ORDER BY boss_id', [$userId]) as $r) $out[$r['boss_id']] = ['taken' => (float)$r['s'], 'paid' => 0.0];
+    foreach (rows('SELECT boss_id, SUM(amount) AS s FROM ca_payments WHERE user_id = ? GROUP BY boss_id', [$userId]) as $r)
+        $out[$r['boss_id']] = ['taken' => $out[$r['boss_id']]['taken'] ?? 0.0, 'paid' => (float)$r['s']];
+    foreach ($out as &$o) $o['balance'] = round($o['taken'] - $o['paid'], 2);
+    return $out;
 }
 
 function thirteenth_month(int $userId, int $year): array

@@ -52,20 +52,20 @@ function pdf_send(string $filename, string $data): void
 
 function pdf_salary(array $people, string $monday, string $title): string
 {
-    $cols = [['Name', 24, false], ['Days', 4, true], ['Hours', 7, true], ['OT h', 6, true], ['Basic', 12, true], ['OT pay', 11, true], ['Plus', 9, true], ['Gross', 12, true], ['Deduct', 11, true], ['Net pay', 12, true], ['Status', 8, false]];
+    $cols = [['Name', 24, false], ['Days', 4, true], ['Hours', 7, true], ['OT h', 6, true], ['Basic', 12, true], ['OT pay', 11, true], ['Plus', 9, true], ['Gross', 12, true], ['Benefit', 11, true], ['CA ded.', 9, true], ['Net pay', 12, true], ['Status', 8, false]];
     $line = fn(array $v) => implode(' ', array_map(fn($c, $x) => pdf_pad((string)$x, $c[1], $c[2]), $cols, $v));
     $n = fn($x) => number_format((float)$x, 2);
     $header = [setting('company') . ' - ' . $title, "Week $monday to " . add_days($monday, 6) . '   Amounts in PHP   Created ' . now(), '',
-        $line(array_column($cols, 0)), str_repeat('-', 127)];
+        $line(array_column($cols, 0)), str_repeat('-', 137)];
     $lines = [];
-    $sum = ['gross' => 0, 'total_ded' => 0, 'net' => 0];
+    $sum = ['gross' => 0, 'total_ded' => 0, 'ca_deduct' => 0, 'net' => 0];
     foreach ($people as $u) {
         $p = week_pay($u, $monday);
         foreach ($sum as $k => $_) $sum[$k] += $p[$k];
-        $lines[] = $line([$u['name'], (float)$p['days'], $n($p['hours']), $n($p['ot_hours']), $n($p['basic']), $n($p['ot_pay']), $n($p['plus_pay']), $n($p['gross']), $n($p['total_ded']), $n($p['net']), $p['released'] ? 'Released' : 'Estimate']);
+        $lines[] = $line([$u['name'], (float)$p['days'], $n($p['hours']), $n($p['ot_hours']), $n($p['basic']), $n($p['ot_pay']), $n($p['plus_pay']), $n($p['gross']), $n($p['total_ded']), $n($p['ca_deduct']), $n($p['net']), $p['released'] ? 'Released' : 'Estimate']);
     }
-    $lines[] = str_repeat('-', 127);
-    $lines[] = $line(['TOTAL', '', '', '', '', '', '', $n($sum['gross']), $n($sum['total_ded']), $n($sum['net']), '']);
+    $lines[] = str_repeat('-', 137);
+    $lines[] = $line(['TOTAL', '', '', '', '', '', '', $n($sum['gross']), $n($sum['total_ded']), $n($sum['ca_deduct']), $n($sum['net']), '']);
     return pdf_build($lines, $header);
 }
 
@@ -74,11 +74,11 @@ function pdf_payslip(array $u, string $monday): string
     $p = week_pay($u, $monday);
     $n = fn($label, $v) => pdf_pad($label, 30) . pdf_pad(number_format((float)$v, 2), 16, true);
     $lines = [setting('company') . ' - PAYSLIP' . ($p['released'] ? '' : ' (ESTIMATE, NOT YET RELEASED)'), '',
-        'Name: ' . $u['name'], 'Position: ' . $u['position'], "Week: $monday to " . add_days($monday, 6), '',
+        'Name: ' . $u['name'], 'Position: ' . $u['position'], 'GCash: ' . (gcash_text($u) ?: '-'), "Week: $monday to " . add_days($monday, 6), '',
         "Days attended: " . (float)$p['days'] . "    Regular hours: " . (float)$p['hours'] . '    OT hours: ' . (float)$p['ot_hours'], '',
         $n('Basic pay', $p['basic']), $n('OT pay', $p['ot_pay']), $n('PLUS', $p['plus_pay']), $n('GROSS PAY', $p['gross']), '',
         $n('SSS', $p['ded_sss']), $n('PhilHealth', $p['ded_philhealth']), $n('Pag-IBIG', $p['ded_pagibig']), $n('Tax', $p['ded_tax']), $n('Other', $p['ded_other']),
-        $n('TOTAL DEDUCTIONS', $p['total_ded']), '', $n('NET PAY (PHP)', $p['net']), '', 'Date       Hours     OT   Daily rate    OT rate'];
+        $n('TOTAL BENEFITS', $p['total_ded']), $n('CASH ADVANCE DEDUCTION', $p['ca_deduct']), '', $n('NET PAY (PHP)', $p['net']), '', 'Date       Hours     OT   Daily rate    OT rate'];
     foreach (days_between((int)$u['id'], $monday, add_days($monday, 6)) as $a)
         $lines[] = $a['work_date'] . pdf_pad(number_format((float)$a['hours'], 2), 7, true) . pdf_pad(number_format((float)$a['ot_hours'], 2), 7, true)
             . pdf_pad(number_format((float)$a['daily_rate'], 2), 13, true) . pdf_pad(number_format((float)$a['ot_rate'], 2), 11, true)

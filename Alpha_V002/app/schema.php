@@ -87,4 +87,17 @@ function upgrade(PDO $db): void
     $make('inv_requests', "$id, project_id INT UNSIGNED NOT NULL, user_id INT UNSIGNED NOT NULL, needed_by DATE NULL, note VARCHAR(300) NOT NULL DEFAULT '', status VARCHAR(10) NOT NULL, decided_by INT UNSIGNED NULL, decided_at DATETIME NULL, created_at DATETIME NOT NULL");
     $make('inv_lines', "$id, request_id INT UNSIGNED NOT NULL, item_id INT UNSIGNED NOT NULL, qty DECIMAL(12,2) NOT NULL, INDEX(request_id)");
     $make('receipts', "$id, project_id INT UNSIGNED NULL, boss_id INT UNSIGNED NULL, amount DECIMAL(12,2) NOT NULL, receipt_date DATE NOT NULL, note VARCHAR(300) NOT NULL DEFAULT '', user_id INT UNSIGNED NOT NULL, created_at DATETIME NOT NULL");
+
+    // ---------- version 4: cash advance, separate for each boss ----------
+    $make('cash_advances', "$id, user_id INT UNSIGNED NOT NULL, boss_id INT UNSIGNED NOT NULL, amount DECIMAL(10,2) NOT NULL, advance_date DATE NOT NULL, note VARCHAR(200) NOT NULL DEFAULT '', created_by INT UNSIGNED NOT NULL, created_at DATETIME NOT NULL, INDEX(user_id, advance_date)");
+    // How much the boss chose to deduct in one week. No row means: as much as the pay allows.
+    $make('ca_plan', 'user_id INT UNSIGNED NOT NULL, week_start DATE NOT NULL, boss_id INT UNSIGNED NOT NULL, amount DECIMAL(10,2) NOT NULL, PRIMARY KEY(user_id, week_start, boss_id)');
+    // What released payslips really deducted.
+    $make('ca_payments', 'user_id INT UNSIGNED NOT NULL, week_start DATE NOT NULL, boss_id INT UNSIGNED NOT NULL, amount DECIMAL(10,2) NOT NULL, PRIMARY KEY(user_id, week_start, boss_id)');
+    $add('payslips', 'ca_deduct', 'DECIMAL(12,2) NOT NULL DEFAULT 0');
+    $add('requests', 'boss_id', 'INT UNSIGNED NULL');
+
+    // ---------- version 5: GCash details ----------
+    $add('users', 'gcash', "VARCHAR(255) NOT NULL DEFAULT ''");
+    $add('users', 'gcash_name', "VARCHAR(100) NOT NULL DEFAULT ''");
 }

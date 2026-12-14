@@ -123,9 +123,13 @@ document.addEventListener('DOMContentLoaded', function () {
     if (input.type !== 'file' || !input.files.length) return;
     var zone = input.closest('[data-drop]'), kind = zone.getAttribute('data-kind');
     var files = Array.prototype.slice.call(input.files, 0, 10), logo = kind === 'logo';
-    zone.querySelector('span').textContent = 'Uploading…';
-    Promise.all(files.map(function (f) { return window.shrinkPicture(f, logo ? 400 : 1600, logo); })).then(function (small) {
-      return send('photo_add', { kind: kind, ref: zone.getAttribute('data-ref') }, small);
-    }).then(function (ok) { input.value = ''; reload(ok); });
+    var label = zone.querySelector('span'), first = label.textContent;
+    // Crop first, then upload.
+    window.cropPictures(files, logo ? 'logo' : 'website').then(function (ready) {
+      input.value = '';
+      if (!ready) return false;
+      label.textContent = 'Uploading…';
+      return send('photo_add', { kind: kind, ref: zone.getAttribute('data-ref') }, ready).then(function (ok) { if (!ok) label.textContent = first; return ok; });
+    }).then(reload);
   });
 });

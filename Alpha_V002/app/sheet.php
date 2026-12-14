@@ -28,7 +28,7 @@ function sheet(array $people, string $start, ?array $salary = null, string $edit
     $dates = [];
     for ($i = 0; $i < 7; $i++) $dates[] = add_days($start, $i);
     $money = $salary === null || $salary !== [];
-    $span = 1 + 14 + 1 + ($money ? 8 : 1);
+    $span = 1 + 14 + 1 + ($money ? 9 : 1);
     $range = strtoupper(date('F j', strtotime($start)) . ' - ' . date('F j, Y', strtotime($end)));
 
     $o = '<table class="xl"><thead>'
@@ -41,11 +41,11 @@ function sheet(array $people, string $start, ?array $salary = null, string $edit
         $all = $edit === 'boss' && $d <= today() ? '<select class="dayall" data-day="' . $d . '" aria-label="Pay for everyone on ' . $d . '" title="Pay for everyone on this day"><option value="">pay</option><option value="1">×1</option><option value="2">×2</option><option value="3">×3</option></select>' : '';
         $o .= "<th$red title=\"$d\">" . strtoupper(date('D', strtotime($d))) . ' ' . (int)substr($d, 8) . "$all</th><th$red>OT</th>";
     }
-    $heads = $money ? ['TOTAL OF OT', 'OT AMOUNT', 'TOTAL AMOUNT OT', 'PLUS 50', 'TOTAL ATTENDANCE', 'RATE', 'TOTAL SALARY', 'DEDUCTION', 'FINAL SALARY'] : ['TOTAL OF OT', 'TOTAL ATTENDANCE'];
+    $heads = $money ? ['TOTAL OF OT', 'OT AMOUNT', 'TOTAL AMOUNT OT', 'PLUS 50', 'TOTAL ATTENDANCE', 'RATE', 'TOTAL SALARY', 'BENEFITS', 'CASH ADVANCE DEDUCTION', 'FINAL SALARY'] : ['TOTAL OF OT', 'TOTAL ATTENDANCE'];
     foreach ($heads as $head) $o .= '<th>' . $head . '</th>';
     $o .= '</tr></thead><tbody>';
 
-    $sum = ['gross' => 0.0, 'total_ded' => 0.0, 'net' => 0.0];
+    $sum = ['gross' => 0.0, 'total_ded' => 0.0, 'ca_deduct' => 0.0, 'net' => 0.0];
     $editable = false;
     foreach ($people as $u) {
         $id = (int)$u['id'];
@@ -88,7 +88,7 @@ function sheet(array $people, string $start, ?array $salary = null, string $edit
         $o .= '<td>' . num($p['ot_hours']) . '</td>';
         if (!$money) { $o .= '<td>' . num($p['days']) . '</td></tr>'; continue; }
         if ($salary !== null && !in_array($id, $salary, true)) {
-            $o .= '<td>-</td><td>-</td><td>-</td><td>' . num($p['days']) . '</td><td>-</td><td class="sal">-</td><td>-</td><td class="fin">-</td></tr>';
+            $o .= '<td>-</td><td>-</td><td>-</td><td>' . num($p['days']) . '</td><td>-</td><td class="sal">-</td><td>-</td><td>-</td><td class="fin">-</td></tr>';
             continue;
         }
         $rate = $records ? end($records) : rate_for($id, $end);
@@ -97,16 +97,29 @@ function sheet(array $people, string $start, ?array $salary = null, string $edit
         $cell = fn($field, $value) => $extra ? "<input class=\"money\" type=\"number\" min=\"0\" step=\"0.01\" aria-label=\"$field " . h($u['name']) . "\" data-k=\"$id|$field|$start\" data-orig=\"" . num($value) . '" value="' . num($value) . '">' : money($value);
         $editable = $editable || $extra;
         $o .= '<td>' . ($rate ? number_format((float)$rate['ot_rate'], 1) : '-') . '</td><td>' . money($p['ot_pay']) . '</td><td>' . $cell('plus', $p['plus_pay']) . '</td><td>' . num($p['days']) . '</td>'
-            . '<td>' . ($rate ? number_format((float)$rate['daily_rate']) : '-') . '</td><td class="sal">' . money($p['gross']) . '</td><td>' . $cell('ded', $p['total_ded']) . '</td><td class="fin">' . money($p['net']) . '</td></tr>';
+            . '<td>' . ($rate ? number_format((float)$rate['daily_rate']) : '-') . '</td><td class="sal">' . money($p['gross']) . '</td><td>' . $cell('ded', $p['total_ded']) . '</td><td class="ca">' . ca_cell($u, $p, $start, $extra) . '</td><td class="fin">' . money($p['net']) . '</td></tr>';
     }
     $o .= '</tbody>';
-    if ($money) $o .= '<tfoot><tr><td class="name">TOTAL</td><td colspan="20"></td><td class="tot">' . money($sum['gross']) . '</td><td class="tot">' . money($sum['total_ded']) . '</td><td class="tot">' . money($sum['net']) . '</td></tr></tfoot>';
+    if ($money) $o .= '<tfoot><tr><td class="name">TOTAL</td><td colspan="20"></td><td class="tot">' . money($sum['gross']) . '</td><td class="tot">' . money($sum['total_ded']) . '</td><td class="tot">' . money($sum['ca_deduct']) . '</td><td class="tot">' . money($sum['net']) . '</td></tr></tfoot>';
     $o .= '</table>';
     $wrap = '<div class="xlwrap" tabindex="0">' . $o . '</div>';
     if ($money) $wrap .= '<div class="actions" data-btn="save_image"><button type="button" class="quiet" data-shot="' . h('salary-' . $start) . '">Save as image</button></div>';
     if (!$editable) return $wrap;
     return form_open('sheet', ['changes' => ''], false, 'sheetform') . $wrap . '<div class="actions"><button data-btn="act:sheet">' . ($edit === 'boss' ? 'Save sheet' : 'Send changes to boss') . '</button>'
-        . '<span class="muted">1 = whole day, 0.5 = half day, X = absent. The number beside a day is OT hours.' . ($edit === 'boss' ? ' ×2 = double pay, ×3 = triple pay (day pay only).' : '') . ' Totals update after saving.</span></div></form>';
+        . '<span class="muted">1 = whole day, 0.5 = half day, X = absent. The number beside a day is OT hours.' . ($edit === 'boss' ? ' ×2 = double pay, ×3 = triple pay (day pay only). Cash advance deduction: type the amount for this week, or clear the box to take all the pay allows.' : '') . ' Totals update after saving.</span></div></form>';
+}
+
+// The cash advance deduction in the sheet. The boss gets one box for each boss the person owes.
+function ca_cell(array $u, array $p, string $week, bool $edit): string
+{
+    if (!$edit || empty($p['ca']) || is_hidden('act:advance_plan')) return money($p['ca_deduct']);
+    $o = '';
+    foreach ($p['ca'] as $boss => $c) {
+        $name = name_of($boss);
+        $o .= '<label title="' . h($name . ': owes ' . money($c['before'])) . '"><small>' . h($name) . '</small><input class="money" type="number" min="0" step="0.01" aria-label="Cash advance deduction ' . h($u['name'] . ', ' . $name) . '" data-k="'
+            . (int)$u['id'] . "|ca$boss|$week\" data-orig=\"" . num($c['take']) . '" value="' . num($c['take']) . '"></label>';
+    }
+    return $o;
 }
 
 // Every week that ends in the month, one sheet under another, then the month's totals.
@@ -121,12 +134,12 @@ function month_sheets(array $people, string $month, ?array $salary = null, strin
         $o .= sheet($people, $start, $salary, '', $title);
         foreach ($people as $u) {
             $p = week_pay($u, $start);
-            foreach (['days', 'ot_hours', 'gross', 'total_ded', 'net'] as $k) $totals[$u['id']][$k] = ($totals[$u['id']][$k] ?? 0) + (float)$p[$k];
+            foreach (['days', 'ot_hours', 'gross', 'total_ded', 'ca_deduct', 'net'] as $k) $totals[$u['id']][$k] = ($totals[$u['id']][$k] ?? 0) + (float)$p[$k];
         }
     }
     $money = $salary === null || $salary !== [];
     $body = [];
-    $all = ['gross' => 0.0, 'total_ded' => 0.0, 'net' => 0.0];
+    $all = ['gross' => 0.0, 'total_ded' => 0.0, 'ca_deduct' => 0.0, 'net' => 0.0];
     foreach ($people as $u) {
         $t = $totals[$u['id']];
         $row = [h($u['name']), num($t['days']), num($t['ot_hours'])];
@@ -136,6 +149,6 @@ function month_sheets(array $people, string $month, ?array $salary = null, strin
         }
         $body[] = $row;
     }
-    if ($money) $body[] = ['<b>TOTAL</b>', '', '', '<b>' . money($all['gross']) . '</b>', '<b>' . money($all['total_ded']) . '</b>', '<b>' . money($all['net']) . '</b>'];
-    return $o . '<h3>Month total</h3>' . table(array_merge(['Name', 'Days', 'OT hours'], $money ? ['Total salary', 'Deduction', 'Final salary'] : []), $body);
+    if ($money) $body[] = ['<b>TOTAL</b>', '', '', '<b>' . money($all['gross']) . '</b>', '<b>' . money($all['total_ded']) . '</b>', '<b>' . money($all['ca_deduct']) . '</b>', '<b>' . money($all['net']) . '</b>'];
+    return $o . '<h3>Month total</h3>' . table(array_merge(['Name', 'Days', 'OT hours'], $money ? ['Total salary', 'Benefits', 'Cash advance deduction', 'Final salary'] : []), $body);
 }

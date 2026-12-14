@@ -62,17 +62,30 @@ function page_pay(): string
         $p = week_pay($u, $monday);
         $o .= '<div class="grid stats"><div class="card">Net pay, week of ' . h($monday) . '<strong>' . money($p['net']) . '</strong>' . badge($p['released'] ? 'released' : 'estimate') . '</div>'
             . '<div class="card">13th month, ' . substr($monday, 0, 4) . ' so far<strong>' . money($t['amount']) . '</strong><small>Basic pay ' . money($t['basic']) . ' &divide; 12</small></div></div>'
-            . '<h3>Payslip breakdown</h3>' . table(['Item', 'Amount'], [
+            . payslip_picker($monday) . (gcash_text($u) !== '' ? '<p><b>GCash:</b> ' . h(gcash_text($u)) . '</p>' : '<p class="muted">Add your GCash number on your <a href="index.php?p=profile">Profile</a>.</p>') . table(['Item', 'Amount'], [
                 ['Days attended', num($p['days'])], ['OT hours', num($p['ot_hours'])], ['Basic pay', money($p['basic'])], ['OT pay', money($p['ot_pay'])], ['PLUS', money($p['plus_pay'])],
                 ['<b>Gross pay</b>', '<b>' . money($p['gross']) . '</b>'],
-                ['SSS', money($p['ded_sss'])], ['PhilHealth', money($p['ded_philhealth'])], ['Pag-IBIG', money($p['ded_pagibig'])], ['Tax', money($p['ded_tax'])], ['Other', money($p['ded_other'])],
+                ['SSS', money($p['ded_sss'])], ['PhilHealth', money($p['ded_philhealth'])], ['Pag-IBIG', money($p['ded_pagibig'])], ['Tax', money($p['ded_tax'])], ['Other', money($p['ded_other'])], ['<b>Total benefits</b>', '<b>' . money($p['total_ded']) . '</b>'], ['Cash advance deduction', money($p['ca_deduct'])],
                 ['<b>Net pay</b>', '<b>' . money($p['net']) . '</b>']]);
         if (feature('pdf')) $o .= '<p data-btn="ui:pdf"><a class="btn" href="index.php?pdf=payslip&amp;week=' . h($monday) . '">Download payslip (PDF)</a></p>';
         $o .= '<h3>Salary audit: rate changes</h3>' . salary_history_table((int)$u['id']);
-        $o .= '<h3>Released payslips</h3>' . table(['Week', 'Gross', 'Deductions', 'Net', ''], array_map(fn($s) => [h($s['week_start']), money($s['gross']), money($s['total_ded']), money($s['net']),
+        $o .= '<h3>Released payslips</h3>' . table(['Week', 'Gross', 'Benefits', 'Cash advance deduction', 'Net', ''], array_map(fn($s) => [h($s['week_start']), money($s['gross']), money($s['total_ded']), money($s['ca_deduct']), money($s['net']),
             '<a href="index.php?p=pay&amp;week=' . h($s['week_start']) . '">Open</a>'], rows('SELECT * FROM payslips WHERE user_id = ? ORDER BY week_start DESC LIMIT 60', [$u['id']])));
     }
     return $o;
+}
+function gcash_text(array $u): string
+{
+    $number = open_seal($u['gcash']);
+    return $number === '' ? '' : $number . ($u['gcash_name'] !== '' ? ' (' . $u['gcash_name'] . ')' : '');
+}
+// Previous and next week buttons for the payslip, like on the attendance sheet.
+function payslip_picker(string $week): string
+{
+    $keep = get_str('view') === 'month' ? '&amp;view=month&amp;month=' . h(picked_month()) : '';
+    $nav = fn($d, $label) => '<a class="btn quiet" href="index.php?p=pay' . $keep . '&amp;week=' . $d . '#payslip">' . $label . '</a>';
+    return '<h3 id="payslip">Payslip breakdown</h3><p class="muted">Week ' . h($week) . ' to ' . h(add_days($week, 6)) . '</p><div class="actions">'
+        . $nav(add_days($week, -7), '&larr; Previous week') . ($week < week_start(today()) ? $nav(add_days($week, 7), 'Next week &rarr;') . $nav(week_start(today()), 'This week') : '') . '</div>';
 }
 function salary_history_table(int $id): string
 {
@@ -82,11 +95,12 @@ function salary_history_table(int $id): string
 function request_detail(array $r): string
 {
     if ($r['type'] === 'salary') return 'Asks for ' . money($r['amount']) . ' per day';
+    if ($r['type'] === 'advance') return 'Cash advance of ' . money($r['amount']) . ' from ' . h(name_of($r['boss_id']));
     if ($r['type'] === 'name') return 'New name: ' . h($r['new_name']);
     if ($r['type'] === 'ot') return num($r['hours']) . ' OT hours on ' . h($r['work_date']);
     return 'Check ' . h($r['work_date']);
 }
-const REQUEST_NAMES = ['salary' => 'Salary increase', 'ot' => 'Overtime', 'recheck' => 'Attendance recheck', 'name' => 'Name change'];
+const REQUEST_NAMES = ['advance' => 'Cash advance', 'salary' => 'Salary increase', 'ot' => 'Overtime', 'recheck' => 'Attendance recheck', 'name' => 'Name change'];
 function page_requests(): string
 {
     $u = me();
@@ -94,6 +108,7 @@ function page_requests(): string
     if (feature('salary_requests')) $o .= form_open('request', ['type' => 'salary']) . '<h3>Ask for a salary increase</h3>' . field('Daily rate you ask for (₱)', 'amount', '', 'number', 'required min="1" step="0.01"') . field('Reason', 'reason', '', 'textarea') . '<button>Send request</button></form>';
     if (feature('ot_requests')) $o .= form_open('request', ['type' => 'ot']) . '<h3>Request OT pay</h3>' . field('Date worked', 'work_date', today(), 'date') . field('OT hours', 'hours', '', 'number', 'required min="0.25" max="16" step="0.25"') . field('Work done', 'reason', '', 'textarea') . '<button>Send request</button></form>';
     if (feature('recheck_requests')) $o .= form_open('request', ['type' => 'recheck']) . '<h3>Ask to recheck attendance</h3>' . field('Date', 'work_date', today(), 'date') . field('What is wrong?', 'reason', '', 'textarea') . '<button>Send request</button></form>';
+    if (feature('advance_requests')) $o .= advance_request_form();
     $o .= '</div><h3>My requests</h3>';
     return $o . table(['Sent', 'Type', 'Details', 'Reason', 'Status', 'Boss note', ''], array_map(fn($r) => [h(substr($r['created_at'], 0, 10)), h(REQUEST_NAMES[$r['type']]), request_detail($r),
         h($r['reason']), badge($r['status']), h($r['decision_note']), $r['status'] === 'pending' ? button('Cancel', 'cancel_request', ['id' => $r['id']], 'quiet') : ''],
@@ -109,13 +124,16 @@ function page_profile(): string
     $waiting = val("SELECT new_name FROM requests WHERE user_id = ? AND type = 'name' AND status = 'pending'", [$u['id']]);
     $o .= form_open('name') . '<h3>My name</h3>' . field('Full name', 'name', $u['name']) . (in_array($u['role'], ['crew', 'foreman'], true)
         ? '<p class="muted">' . ($waiting ? 'Waiting for approval: ' . h($waiting) : 'The boss or a 4man must approve a new name.') . '</p><button>Ask to change name</button></form>' : '<button>Change name</button></form>');
-    if (feature('photos')) $o .= form_open('photo', [], true) . '<h3>Profile photo</h3>' . field('JPG or PNG, under 3 MB', 'photo', '', 'file', 'required accept="image/jpeg,image/png"') . '<button>Upload photo</button></form>';
-    $o .= form_open('profile') . '<h3>My details and benefit numbers</h3>' . profile_inputs($u) . '<button>Save details</button></form>';
-    return $o . password_form() . '</div>';
+    if (feature('photos')) $o .= form_open('photo', [], true) . '<h3>Profile photo</h3>' . field('Choose a picture, then move and zoom it', 'photo', '', 'file', 'required accept="image/jpeg,image/png" data-crop="profile"') . '<button>Upload photo</button></form>';
+    $worker = in_array($u['role'], ['crew', 'foreman'], true);
+    if ($worker && feature('advance_requests')) $o .= advance_request_form();
+    $o .= form_open('profile') . '<h3>My details, GCash and benefit numbers</h3>' . profile_inputs($u) . '<button>Save details</button></form>';
+    return $o . password_form() . '</div>' . ($worker ? '<h3>My cash advance</h3>' . advance_history((int)$u['id']) : '');
 }
 function profile_inputs(array $u): string
 {
-    return field('Phone', 'phone', $u['phone'], 'tel', '') . field('Address', 'address', $u['address'], 'text', '')
+    return field('GCash number', 'gcash', open_seal($u['gcash']), 'tel', 'maxlength="30"') . field('GCash account name', 'gcash_name', $u['gcash_name'], 'text', 'maxlength="100"')
+        . field('Phone', 'phone', $u['phone'], 'tel', '') . field('Address', 'address', $u['address'], 'text', '')
         . field('SSS number', 'sss', open_seal($u['sss']), 'text', '') . field('Pag-IBIG number', 'pagibig', open_seal($u['pagibig']), 'text', '')
         . field('TIN number', 'tin', open_seal($u['tin']), 'text', '') . field('PhilHealth number', 'philhealth', open_seal($u['philhealth']), 'text', '');
 }
@@ -226,4 +244,26 @@ function page_equipment(): string
         . field('Needed by', 'needed_by', '', 'date', '') . field('Note', 'note', '', 'text', '') . '<button>Send request</button></form>';
     $list = me()['role'] === 'foreman' ? rows('SELECT * FROM equipment WHERE user_id = ? ORDER BY id DESC LIMIT 100', [me()['id']]) : rows('SELECT * FROM equipment ORDER BY id DESC LIMIT 200');
     return $o . '</div><h3>Requests</h3>' . equipment_table($list, has_role('boss'));
+}
+
+function active_bosses(): array { return array_column(rows("SELECT id, name FROM users WHERE role = 'boss' AND status = 'active' ORDER BY name"), 'name', 'id'); }
+function advance_request_form(): string
+{
+    return form_open('request', ['type' => 'advance']) . '<h3>Ask for a cash advance</h3>' . select('From which boss', 'boss_id', active_bosses())
+        . field('Amount (₱)', 'amount', '', 'number', 'required min="1" step="0.01"') . field('Reason', 'reason', '', 'textarea') . '<button>Send request</button></form>';
+}
+// What one person has taken, kept apart for each boss.
+function advance_history(int $userId, bool $canDelete = false): string
+{
+    $o = '<div class="grid stats">';
+    $summary = ca_summary($userId);
+    foreach ($summary as $boss => $s) $o .= '<div class="card">From ' . h(name_of($boss)) . '<strong>' . money($s['balance']) . '</strong><small>still to pay · taken ' . money($s['taken']) . ' · deducted ' . money($s['paid']) . '</small></div>';
+    $o .= ($summary ? '' : '<p class="muted">No cash advance.</p>') . '</div>';
+    $list = rows('SELECT * FROM cash_advances WHERE user_id = ? ORDER BY advance_date DESC, id DESC LIMIT 100', [$userId]);
+    if (!$list) return $o;
+    return $o . table(array_merge(['Date', 'Boss', 'Amount', 'Note'], $canDelete ? [''] : []), array_map(function ($a) use ($canDelete) {
+        $r = [h($a['advance_date']), h(name_of($a['boss_id'])), money($a['amount']), h($a['note'])];
+        if ($canDelete) $r[] = is_dev() || (int)$a['boss_id'] === (int)me()['id'] ? button('Delete', 'advance_delete', ['id' => $a['id']], 'quiet', 'Delete this cash advance?') : '';
+        return $r;
+    }, $list));
 }

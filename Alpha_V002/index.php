@@ -26,10 +26,10 @@ function error_page(string $title, string $message, int $code): void
 }
 
 try {
-    if (setting('schema') !== '3') {
+    if (setting('schema') !== '5') {
         require __DIR__ . '/app/schema.php';
         upgrade(db());
-        set_setting('schema', '3');
+        set_setting('schema', '5');
     }
     $isPost = $_SERVER['REQUEST_METHOD'] === 'POST';
     $page = is_string($_GET['p'] ?? null) ? $_GET['p'] : (me() ? home_page(me()['role']) : 'home');

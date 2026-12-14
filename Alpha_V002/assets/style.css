@@ -156,3 +156,18 @@ table.hide tbody th{background:var(--head);color:#fff}
   header.side .sidetop{flex-wrap:wrap;justify-content:flex-end}
   header.side .brand{flex:1 0 100%}
 }
+
+dialog.crop{padding:16px;width:min(94vw,420px)}
+dialog.crop h3{margin-top:0}
+.cropbox{position:relative;max-width:340px;margin:0 auto 10px;overflow:hidden;border-radius:6px;line-height:0;outline:1px solid #888;background:repeating-conic-gradient(#bbb 0 25%,#eee 0 50%) 0 0/16px 16px}
+.cropbox canvas{width:100%;height:auto;touch-action:none;cursor:grab}
+dialog.crop.round .cropbox::after{content:"";position:absolute;inset:0;border-radius:50%;box-shadow:0 0 0 999px rgba(0,0,0,.45);border:2px solid #fff;pointer-events:none}
+.croppreview{width:96px;height:96px}
+.shapes{display:flex;flex-wrap:wrap;gap:6px;margin-bottom:10px}
+.shapes button{min-height:36px;padding:4px 12px;background:transparent;color:inherit;border:1px solid #888}
+.shapes button[aria-pressed="true"]{background:var(--red,#c40f1b);border-color:var(--red,#c40f1b);color:#fff}
+.xl td.ca label{display:block;margin:0;font:inherit}
+.xl td.ca small{display:block;font-size:.65rem;line-height:1.1}
+form.plan{display:flex;gap:6px;margin-top:4px}
+form.plan input{width:100px}
+form.plan button{min-height:36px;padding:4px 12px}

@@ -6,7 +6,9 @@ ALREADY INSTALLED AN OLDER VERSION? UPDATE IT (do not run install.php again)
     uploads/private folder. KEEP your config.php and uploads folder.
     Do not upload install.php (delete it if it is there).
  3. Wait a few seconds, then open the website. The database updates itself on the first visit.
-    Your old updates and projects stay. Open Boss > Edit website to arrange them.
+    Your old data stays.
+ 4. IMPORTANT: benefit amounts (SSS, PhilHealth, Pag-IBIG, tax, other) are now PER MONTH.
+    Open Boss > People > Open for each person and type the MONTHLY amounts.
  For a new install, follow A to E.
 
 A. PREPARE
@@ -41,7 +43,7 @@ E. FIRST SETUP (in this order)
  3. Boss > Attendance: regular hours per day and break.
  4. Boss > Payroll: salary grades (optional).
  5. Crew sign up on the website > Boss approves (People) > promote 4man.
- 6. Boss > People > Open: salary (with its start date) and weekly deductions.
+ 6. Boss > People > Open: salary (with its start date) and monthly benefits.
  7. Boss > Teams > "+ Create new team" (a popup opens: name, site, 4man, crew).
 
 PUBLIC WEBSITE
@@ -55,6 +57,40 @@ EDIT WEBSITE (boss)
  cards and pictures. Drop pictures on a box (up to 10 at a time, 20 per card).
  "Pin on top" puts a project or post on the first page. Nothing pinned = newest project.
  Social links: Edit website > Contact. Logo and colors: Edit website > New project.
+
+CASH ADVANCE
+ Add          Boss > Attendance (Per week) > "+ Add cash advance": who, which boss,
+              amount, date.
+ Ask          Crew and 4man can ask a chosen boss on Profile or Requests. Only that boss
+              (or the developer) can approve, and may change the amount.
+ Deduction    The whole balance comes out of the weekly salary, up to what the pay
+              allows. To take less, type the amount in the CASH ADVANCE DEDUCTION box of the
+              sheet and press Save sheet (or under "Deducted this week" and press Set).
+              What is left goes to the next week. The oldest advance is paid first.
+ When paid    The balance goes down only when payslips are RELEASED (Payroll). Before
+              that the week shows an estimate. "Reopen" puts the balance back.
+ Per boss     Each boss has a separate balance. Crew and 4man see it on Profile.
+ Delete       Only the boss who gave it (or the developer), and not after part of it
+              was deducted in a released payslip.
+ Developer can switch cash advance REQUESTS off in System.
+
+BENEFITS (monthly)
+ Type each person's monthly amounts in People > Open. They are split over the pay weeks
+ of the month. A week belongs to the month of its Saturday, so a month has 4 or 5 weeks
+ and the parts add up to the monthly amount. A week with no pay takes nothing.
+ The BENEFITS box in the sheet still replaces the total for one week only.
+
+CROPPING PICTURES
+ Every picture you choose or drop (website, logo, profile, items, receipts, reports)
+ opens a crop box: pick a shape, drag, zoom, then "Use this picture". "Whole picture"
+ keeps all of it. With several pictures, "Keep the rest as they are" skips the others.
+
+GCASH
+ Everyone adds a GCash number and name on Profile. The boss sees it in Payroll and
+ People; it also shows on the payslip.
+
+PAYSLIP
+ Pay > Payslip breakdown: "Previous week" and "Next week" show other weeks.
 
 DOUBLE AND TRIPLE PAY (boss)
  In the sheet, pick 1 x2 or 1 x3 in a day box. To do it for everyone, use the small
@@ -87,7 +123,7 @@ ATTENDANCE SHEET (like your Excel file)
              Press "Save sheet". Totals change after saving.
  PLUS        Not automatic for everyone. Set "PLUS per full day" (for example 50) in
              People > Open, or type the week's PLUS in the sheet.
- Deduction   Can be typed for each week in the sheet.
+ BENEFITS    Can be typed for each week in the sheet.
  4man edits  Show in yellow and count only after the boss approves them. The 4man sees
              salary only for the crew of their own team and for themselves.
  PDF         Button below the sheet.
@@ -99,14 +135,19 @@ NAMES AND PASSWORDS
  Forgot password  Developer > People > Open > Reset password. The boss can also do this
                   for crew and 4man.
  Edit user info   Developer > People > Open > "Account (developer)".
+ Change username  Developer > People > "Change" beside the username. The person logs in
+                  with the new one; the password stays the same.
+ Profile photo    Profile > choose a picture, drag and zoom it, "Use this picture", then
+                  "Upload photo".
 
 HOW PAY IS CALCULATED
  Basic pay  = daily rate x regular hours / regular hours per day
  OT pay     = OT rate x OT hours (OT counts only when entered or approved)
               If OT rate is left empty: daily rate / 9 (600 gives 66.6)
  PLUS       = PLUS per full day x full days, or the amount typed for that week
- Net pay    = basic + OT + PLUS - the deduction (never below 0). The deduction is the
-              weekly deductions of the person, or the amount typed for that week.
+ Net pay    = basic + OT + PLUS - benefits - cash advance deduction (never below 0).
+              Benefits = this week's part of the monthly amounts, or the amount typed
+              for that week.
  13th month = basic pay earned from January to December / 12 (OT and PLUS not included)
  Week       = Sunday to Saturday. Release payslips from Saturday; this locks that week.
  Break      = taken off only when a shift is longer than 5 hours.
@@ -115,12 +156,13 @@ HOW PAY IS CALCULATED
 
 WHO CAN DO WHAT
  Crew       own attendance, weekly pay, payslips, salary history, 13th month, benefit
-            numbers, photo, requests (salary increase, OT, attendance recheck)
+            numbers, photo, own cash advance, requests (cash advance, salary increase, OT,
+            attendance recheck)
  4man       everything crew can, plus crew attendance (boss approves changes), approve
             crew name changes, equipment requests, updates to boss, salary sheet and PDF
             of the crew in own teams
- Boss       approvals, accounts, promote, teams, salaries, attendance, payroll, messages,
-            inquiries, landing page, history
+ Boss       approvals, accounts, promote, teams, salaries, attendance, cash advance,
+            payroll, messages, inquiries, landing page, history
  Developer  everything, including all users, "Log in as", functions on/off, colors, lock
 
 BACKUP (every week, and before any change)

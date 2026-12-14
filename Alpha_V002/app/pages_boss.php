@@ -27,7 +27,11 @@ function page_people(): string
     return $o . table(['', 'Name', 'Username', 'Role', 'Status', 'Actions'], array_map(function ($u) {
         $actions = '<a class="btn" href="index.php?p=person&amp;id=' . $u['id'] . '">Open</a>';
         if ($u['status'] === 'pending') $actions .= button('Approve', 'account', ['id' => $u['id'], 'do' => 'approve']) . button('Reject', 'account', ['id' => $u['id'], 'do' => 'reject'], 'quiet', 'Reject?');
-        return [avatar($u), h($u['name']), h($u['username']), h(ROLES[$u['role']]), badge($u['status']), $actions];
+        $login = h($u['username']);
+        if (is_dev()) $login .= ' ' . popup('rename-' . $u['id'], 'Change', form_open('rename_user', ['id' => $u['id']]) . '<h3>Username of ' . h($u['name']) . '</h3>'
+            . field('New username', 'username', $u['username'], 'text', 'required minlength="3" maxlength="30" pattern="[A-Za-z0-9_.\-]+" autocomplete="off"')
+            . '<div class="actions"><button>Save username</button><button type="button" class="quiet" data-close>Cancel</button></div></form>', 'quiet');
+        return [avatar($u), h($u['name']), $login, h(ROLES[$u['role']]), badge($u['status']), $actions];
     }, rows($sql)));
 }
 function page_person(): string
@@ -50,9 +54,9 @@ function page_person(): string
     if (is_dev()) $o .= form_open('user_edit', ['id' => $id]) . '<h3>Account (developer)</h3>' . field('Full name', 'name', $u['name']) . field('Username', 'username', $u['username'])
         . select('Role', 'role', ROLES, $u['role']) . field('Phone', 'phone', $u['phone'], 'tel', '') . '<button>Save account</button></form>';
     $o .= form_open('person_save', ['id' => $id]) . '<h3>Profile</h3>' . field('Full name', 'name', $u['name']) . field('Position', 'position', $u['position'], 'text', '') . field('Date hired', 'date_hired', $u['date_hired'], 'date', '')
-        . select('Salary grade (label)', 'grade_id', $grades, $u['grade_id'] ?? 0) . profile_inputs($u) . '<h3>Weekly deductions (₱)</h3>';
+        . select('Salary grade (label)', 'grade_id', $grades, $u['grade_id'] ?? 0) . profile_inputs($u) . '<h3>Benefits per month (₱)</h3><p class="muted">Type the monthly amounts. They are split over the pay weeks of each month (4 or 5 weeks).</p>';
     foreach (['ded_sss' => 'SSS', 'ded_philhealth' => 'PhilHealth', 'ded_pagibig' => 'Pag-IBIG', 'ded_tax' => 'Tax', 'ded_other' => 'Other'] as $k => $label)
-        $o .= field($label, $k, $u[$k], 'number', 'required min="0" step="0.01"');
+        $o .= field($label . ' (per month)', $k, $u[$k], 'number', 'required min="0" step="0.01"');
     $o .= field('PLUS per full day (₱), 0 = none', 'plus_day', $u['plus_day'], 'number', 'min="0" step="0.01"');
     $o .= '<button>Save profile</button></form>';
     if ($worker) {
@@ -65,6 +69,7 @@ function page_person(): string
     $o .= form_open('account', ['id' => $id, 'do' => 'reset']) . '<h3>Reset password</h3>' . field('New password', 'password', '', 'password', 'required minlength="8"') . '<button>Set new password</button></form></div>';
     if ($worker) {
         $t = thirteenth_month($id, (int)date('Y'));
+        $o .= '<h3>Cash advance</h3>' . advance_history($id, true);
         $o .= '<h3>13th month ' . date('Y') . ': ' . money($t['amount']) . '</h3><h3>Salary history</h3>' . salary_history_table($id)
             . '<h3>Attendance, last 60 days</h3>' . attendance_table([$u], add_days(today(), -60), today(), true)
             . '<h3>Released payslips</h3>' . table(['Week', 'Gross', 'Net', ''], array_map(fn($s) => [h($s['week_start']), money($s['gross']), money($s['net']),
@@ -114,6 +119,7 @@ function page_attendance(): string
     $o .= get_str('view') === 'month' ? month_sheets($people, picked_month(), $salary, $title) : sheet($people, $monday, $salary, 'boss', $title);
     if (feature('pdf') && feature('payslips')) $o .= '<p data-btn="ui:pdf"><a class="btn" href="index.php?pdf=all&amp;week=' . h($monday) . ($team ? '&amp;team=' . $team['id'] : '') . '">Salary of this sheet (PDF)</a></p>';
     $active = array_values(array_filter($people, fn($u) => $u['status'] === 'active'));
+    if (get_str('view') !== 'month' && $salary === null) $o .= advance_panel($people, $active, $monday);
     $o .= '<div class="grid">';
     if ($active) $o .= '<details class="card"><summary><b>Edit one day with time in and time out</b></summary>' . form_open('attendance', [], false, 'stack') . attendance_inputs($active)
         . field('Daily rate for this day (empty = normal)', 'daily_rate', '', 'number', 'min="0" step="0.01"') . field('OT rate for this day (empty = normal)', 'ot_rate', '', 'number', 'min="0" step="0.01"') . '<button>Save day</button></form></details>';
@@ -139,6 +145,7 @@ function page_approvals(): string
             $o .= '<p class="muted">Now: ' . ($rate ? money($rate['daily_rate']) : 'not set') . '</p>' . field('New daily rate (₱)', 'daily_rate', $r['amount'], 'number', 'min="1" step="0.01"')
                 . field('New OT rate (₱), empty = daily rate ÷ 9', 'ot_rate', '', 'number', 'min="0" step="0.01"') . field('Starts on', 'effective', today(), 'date', '');
         }
+        if ($r['type'] === 'advance') $o .= '<p class="muted">Only ' . h(name_of($r['boss_id'])) . ' can decide this.</p>' . field('Amount to give (₱)', 'amount', $r['amount'], 'number', 'min="1" step="0.01"');
         if ($r['type'] === 'ot') $o .= field('OT hours to pay', 'hours', num($r['hours']), 'number', 'min="0.25" max="16" step="0.25"');
         if ($r['type'] === 'recheck') $o .= '<p class="muted">Correct the day on the Attendance page first, then mark this approved.</p>';
         $o .= field('Note to the person', 'note', '', 'text', '') . '<div class="actions"><button name="decision" value="approve">Approve</button><button name="decision" value="reject" class="quiet">Reject</button></div></form>';
@@ -158,14 +165,14 @@ function page_payroll(): string
         $p = week_pay($u, $monday);
         if ($u['status'] !== 'active' && $p['gross'] <= 0) continue;
         $total += $p['net'];
-        $body[] = ['<a href="index.php?p=person&amp;id=' . $u['id'] . '">' . h($u['name']) . '</a>', num($p['days']), num($p['hours']), num($p['ot_hours']), money($p['basic']), money($p['ot_pay']), money($p['plus_pay']), money($p['gross']), money($p['total_ded']), money($p['net']), badge($p['released'] ? 'released' : 'estimate')];
+        $body[] = ['<a href="index.php?p=person&amp;id=' . $u['id'] . '">' . h($u['name']) . '</a>', num($p['days']), num($p['hours']), num($p['ot_hours']), money($p['basic']), money($p['ot_pay']), money($p['plus_pay']), money($p['gross']), money($p['total_ded']), money($p['ca_deduct']), money($p['net']), h(gcash_text($u)) ?: '-', badge($p['released'] ? 'released' : 'estimate')];
     }
     $o = '<h2>Payroll</h2>' . filter_form('payroll', '<label>Week of<input type="date" name="week" value="' . h($monday) . '"></label>')
         . '<p>Week ' . h($monday) . ' to ' . h(add_days($monday, 6)) . '. Total net pay: <b>' . money($total) . '</b></p><div class="actions">'
         . button('Release payslips', 'release', ['week' => $monday], '', 'Release?') . button('Reopen week', 'reopen', ['week' => $monday], 'quiet', 'Reopen?');
     if (feature('pdf')) $o .= '<a class="btn" data-btn="ui:pdf" href="index.php?pdf=all&amp;week=' . h($monday) . '">Salary of everyone (PDF)</a>';
     $o .= '</div><p class="muted">Releasing saves the payslips and locks the attendance for that week.</p>'
-        . table(['Name', 'Days', 'Hours', 'OT', 'Basic', 'OT pay', 'Plus', 'Gross', 'Deductions', 'Net', 'Status'], $body);
+        . table(['Name', 'Days', 'Hours', 'OT', 'Basic', 'OT pay', 'Plus', 'Gross', 'Benefits', 'Cash advance deduction', 'Net', 'GCash', 'Status'], $body);
     $year = (int)substr($monday, 0, 4);
     $o .= "<h3>13th month pay, $year</h3>" . table(['Name', 'Basic pay earned', '13th month'], array_map(function ($u) use ($year) {
         $t = thirteenth_month((int)$u['id'], $year);
@@ -214,4 +221,37 @@ function button_form(): string
         }
     }
     return $o . '</tbody></table></div><button>Save buttons</button></form>';
+}
+
+function advance_panel(array $people, array $active, string $week): string
+{
+    $bosses = active_bosses();
+    $o = '<h3>Cash advance</h3>';
+    if (!$bosses) return $o . '<p class="muted">Create a boss account first.</p>';
+    if ($active) $o .= '<div class="actions">' . popup('advance-new', '+ Add cash advance', form_open('advance') . '<h3>New cash advance</h3>' . select('Who takes it', 'user_id', array_column($active, 'name', 'id'))
+        . select('From which boss', 'boss_id', $bosses, me()['id']) . field('Amount (₱)', 'amount', '', 'number', 'required min="1" step="0.01"') . field('Date given', 'advance_date', today(), 'date', 'required max="' . today() . '"')
+        . field('Note', 'note', '', 'text', 'maxlength="200"') . '<div class="actions"><button>Save</button><button type="button" class="quiet" data-close>Cancel</button></div></form>', '', 'act:advance') . '</div>';
+    $body = [];
+    $totals = [];
+    foreach ($people as $u) {
+        $p = week_pay($u, $week);
+        if ($p['released']) {
+            foreach (rows('SELECT * FROM ca_payments WHERE user_id = ? AND week_start = ?', [$u['id'], $week]) as $r) {
+                $totals[$r['boss_id']] = ($totals[$r['boss_id']] ?? 0) + (float)$r['amount'];
+                $body[] = [h($u['name']), h(name_of($r['boss_id'])), '-', money($r['amount']) . ' ' . badge('released'), '-'];
+            }
+            continue;
+        }
+        foreach ($p['ca'] as $boss => $c) {
+            $totals[$boss] = ($totals[$boss] ?? 0) + $c['take'];
+            $chosen = val('SELECT amount FROM ca_plan WHERE user_id = ? AND week_start = ? AND boss_id = ?', [$u['id'], $week, $boss]);
+            $form = form_open('advance_plan', ['user_id' => $u['id'], 'boss_id' => $boss, 'week' => $week], false, 'plan')
+                . '<input type="number" name="amount" min="0" step="0.01" value="' . h($chosen === null ? '' : num($chosen)) . '" placeholder="all" aria-label="Deduct this week for ' . h($u['name']) . '"><button>Set</button></form>';
+            $body[] = [h($u['name']), h(name_of($boss)), money($c['before']), '<b>' . money($c['take']) . '</b>' . $form, money($c['before'] - $c['take'])];
+        }
+    }
+    $o .= '<p class="muted">Week of ' . h($week) . '. The whole balance comes out of the salary. To take less, type the amount and press Set (0 = nothing this week, empty = all). What is left goes to the next week.</p>'
+        . table(['Name', 'Boss', 'Owes before', 'Deducted this week', 'Left after'], $body, 'No cash advance to deduct this week.');
+    if ($totals) $o .= '<p>Deducted this week, per boss: ' . implode(' · ', array_map(fn($b) => '<b>' . h(name_of($b)) . ':</b> ' . money($totals[$b]), array_keys($totals))) . '</p>';
+    return $o;
 }

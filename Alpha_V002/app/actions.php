@@ -19,7 +19,8 @@ function actions(): array
         'request' => [WORKERS, null, 'act_request'], 'cancel_request' => [WORKERS, null, 'act_cancel_request'],
         'sheet' => [['foreman', 'boss'], null, 'act_sheet'],
         'name' => [ALL, null, 'act_name'], 'decide_name' => [['foreman', 'boss'], null, 'act_decide_name'],
-        'user_edit' => [DEV, null, 'act_user_edit'],
+        'user_edit' => [DEV, null, 'act_user_edit'], 'rename_user' => [DEV, null, 'act_rename_user'],
+        'advance' => [BOSS, null, 'act_advance'], 'advance_delete' => [BOSS, null, 'act_advance_delete'], 'advance_plan' => [BOSS, null, 'act_advance_plan'],
         'equipment' => [FOREMAN, 'equipment', 'act_equipment'],
         'update' => [FOREMAN, 'messaging', 'act_update'], 'message' => [BOSS, 'messaging', 'act_message'],
         'account' => [BOSS, null, 'act_account'], 'person_save' => [BOSS, null, 'act_person_save'], 'salary' => [BOSS, null, 'act_salary'],
@@ -113,7 +114,7 @@ function act_stop_impersonate(): ?string
 }
 function profile_fields(int $id): void
 {
-    q('UPDATE users SET phone=?, address=?, sss=?, pagibig=?, tin=?, philhealth=? WHERE id=?', [in_text('phone', 40, false), in_text('address', 200, false),
+    q('UPDATE users SET gcash=?, gcash_name=?, phone=?, address=?, sss=?, pagibig=?, tin=?, philhealth=? WHERE id=?', [seal(in_text('gcash', 30, false)), in_text('gcash_name', 100, false), in_text('phone', 40, false), in_text('address', 200, false),
         seal(in_text('sss', 30, false)), seal(in_text('pagibig', 30, false)), seal(in_text('tin', 30, false)), seal(in_text('philhealth', 30, false)), $id]);
 }
 function act_profile(): void { profile_fields((int)me()['id']); log_action('profile', 'updated own details'); flash('Your details were saved.'); }
@@ -146,19 +147,20 @@ function act_request(): void
 {
     $u = own_worker();
     $type = in_text('type', 10);
-    if (!in_array($type, ['salary', 'ot', 'recheck'], true)) throw new AppError('Unknown request.');
+    if (!in_array($type, ['salary', 'ot', 'recheck', 'advance'], true)) throw new AppError('Unknown request.');
     need_feature($type . '_requests');
-    $date = null; $amount = null; $hours = null;
+    $date = null; $amount = null; $hours = null; $boss = null;
     if ($type === 'salary') $amount = in_num('amount', 1, 100000);
+    elseif ($type === 'advance') { $amount = in_num('amount', 1, 100000); $boss = boss_id(in_int('boss_id')); }
     else {
         $date = in_date('work_date');
         if ($date > today()) throw new AppError('Choose today or a past date.');
     }
     if ($type === 'ot') { $hours = in_num('hours', 0.25, 16); ensure_open((int)$u['id'], $date); }
-    if (val("SELECT 1 FROM requests WHERE user_id = ? AND type = ? AND status = 'pending' AND (work_date <=> ?)", [$u['id'], $type, $date]))
+    if (val("SELECT 1 FROM requests WHERE user_id = ? AND type = ? AND status = 'pending' AND (work_date <=> ?) AND (boss_id <=> ?)", [$u['id'], $type, $date, $boss]))
         throw new AppError('You already have a pending request like this.');
-    q('INSERT INTO requests (user_id, type, work_date, amount, hours, reason, status, created_at) VALUES (?,?,?,?,?,?,?,?)',
-        [$u['id'], $type, $date, $amount, $hours, in_text('reason', 500), 'pending', now()]);
+    q('INSERT INTO requests (user_id, type, work_date, amount, hours, boss_id, reason, status, created_at) VALUES (?,?,?,?,?,?,?,?,?)',
+        [$u['id'], $type, $date, $amount, $hours, $boss, in_text('reason', 500), 'pending', now()]);
     log_action('request', "sent a $type request");
     flash('Request sent to the boss.');
 }
@@ -176,7 +178,7 @@ function act_sheet(): void
     if (!is_array($changes) || !$changes) throw new AppError('Nothing was changed.');
     $direct = has_role('boss');
     if (!$direct) need_feature('foreman_attendance');
-    $days = []; $weeks = [];
+    $days = []; $weeks = []; $advances = [];
     foreach ($changes as $key => $v) {
         $parts = explode('|', (string)$key);
         if (count($parts) !== 3 || !is_string($v) || !valid_date($parts[2])) throw new AppError('The sheet data is not valid. Reload the page.');
@@ -194,6 +196,9 @@ function act_sheet(): void
         } elseif (in_array($field, ['plus', 'ded'], true) && $direct) {
             if ($v !== '' && (!is_numeric($v) || $v < 0 || $v > 100000)) throw new AppError('PLUS and deduction must be 0 or more.');
             $weeks[$uid][week_start($date)][$field] = $v === '' ? null : round((float)$v, 2);
+        } elseif (preg_match('/^ca(\d+)$/', $field, $m) && $direct && !is_hidden('act:advance_plan')) {
+            if ($v !== '' && (!is_numeric($v) || $v < 0 || $v > 100000)) throw new AppError('The cash advance deduction must be 0 or more.');
+            $advances[] = [(int)$uid, (int)$m[1], week_start($date), $v === '' ? null : round((float)$v, 2)];
         } else throw new AppError('You do not have permission to change that.');
     }
     db()->beginTransaction();
@@ -220,6 +225,7 @@ function act_sheet(): void
             log_action('payroll', "changed PLUS/deduction of {$u['name']} for week $start");
         }
     }
+    foreach ($advances as [$uid, $boss, $week, $amount]) plan_advance($uid, $boss, $week, $amount);
     db()->commit();
     if (!$direct) log_action('att_change', 'sent attendance sheet changes to the boss');
     flash($direct ? 'Sheet saved.' : 'Sent to the boss for approval. It counts for pay after approval.');
@@ -259,9 +265,7 @@ function act_decide_name(): void
 function act_user_edit(): void
 {
     $u = person(in_int('id'));
-    $username = strtolower(in_text('username', 30));
-    if (!preg_match('/^[a-z0-9_.-]{3,30}$/', $username)) throw new AppError('Username: 3 to 30 letters, numbers, dot, dash or underscore.');
-    if (val('SELECT 1 FROM users WHERE username = ? AND id <> ?', [$username, $u['id']])) throw new AppError('That username is already taken.');
+    $username = free_username((int)$u['id']);
     $role = in_text('role', 10);
     if (!isset(ROLES[$role])) throw new AppError('Choose a role.');
     if ((int)$u['id'] === (int)me()['id'] && $role !== $u['role']) throw new AppError('You cannot change your own role.');
@@ -427,13 +431,21 @@ function act_decide_request(): void
     if (!$r) throw new AppError('This was already decided.');
     person((int)$r['user_id']);
     if ($r['type'] === 'name') { act_decide_name(); return; }
+    // Cash advance belongs to one boss, so only that boss (or the developer) decides.
+    if ($r['type'] === 'advance' && !is_dev() && (int)$r['boss_id'] !== (int)me()['id']) throw new AppError('Only ' . name_of($r['boss_id']) . ' can decide this cash advance.');
     $ok = in_text('decision', 10) === 'approve';
     $note = in_text('note', 200, false);
+    db()->beginTransaction();
+    // Claim the request first, so that two clicks cannot pay it twice.
+    if (!q("UPDATE requests SET status=?, decided_by=?, decision_note=?, decided_at=? WHERE id=? AND status='pending'", [$ok ? 'approved' : 'rejected', me()['id'], $note, now(), $r['id']])->rowCount())
+        throw new AppError('This was already decided.');
+    if ($ok && $r['type'] === 'advance')
+        record_advance((int)$r['user_id'], boss_id((int)$r['boss_id']), in_num('amount', 1, 100000), today(), mb_substr($r['reason'], 0, 200));
     if ($ok && $r['type'] === 'salary')
         set_salary((int)$r['user_id'], $d = in_num('daily_rate', 1, 100000), in_text('ot_rate', 12, false) === '' ? ot_default($d) : in_num('ot_rate', 0, 20000), in_date('effective'), 'Approved salary increase request');
     if ($ok && $r['type'] === 'salary') q('UPDATE users SET grade_id = NULL WHERE id = ?', [$r['user_id']]);
     if ($ok && $r['type'] === 'ot') set_ot((int)$r['user_id'], $r['work_date'], in_num('hours', 0.25, 16));
-    q('UPDATE requests SET status=?, decided_by=?, decision_note=?, decided_at=? WHERE id=?', [$ok ? 'approved' : 'rejected', me()['id'], $note, now(), $r['id']]);
+    db()->commit();
     log_action('request', ($ok ? 'approved' : 'rejected') . " {$r['type']} request of " . name_of($r['user_id']));
     flash($ok ? 'Request approved.' : 'Request rejected.');
 }
@@ -462,9 +474,11 @@ function act_release(): void
     foreach (staff("status IN ('active','inactive')") as $u) {
         $p = week_pay($u, $monday);
         if ($p['released'] || $p['gross'] <= 0) continue;
-        q('INSERT INTO payslips (plus_pay, user_id, week_start, days, hours, ot_hours, basic, ot_pay, gross, ded_sss, ded_philhealth, ded_pagibig, ded_tax, ded_other, total_ded, net, released_by, released_at)
-           VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)', [$p['plus_pay'], $u['id'], $monday, $p['days'], $p['hours'], $p['ot_hours'], $p['basic'], $p['ot_pay'], $p['gross'],
+        q('INSERT INTO payslips (ca_deduct, plus_pay, user_id, week_start, days, hours, ot_hours, basic, ot_pay, gross, ded_sss, ded_philhealth, ded_pagibig, ded_tax, ded_other, total_ded, net, released_by, released_at)
+           VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)', [$p['ca_deduct'], $p['plus_pay'], $u['id'], $monday, $p['days'], $p['hours'], $p['ot_hours'], $p['basic'], $p['ot_pay'], $p['gross'],
             $p['ded_sss'], $p['ded_philhealth'], $p['ded_pagibig'], $p['ded_tax'], $p['ded_other'], $p['total_ded'], $p['net'], me()['id'], now()]);
+        foreach ($p['ca'] as $boss => $c)
+            if ($c['take'] > 0) q('INSERT INTO ca_payments (user_id, week_start, boss_id, amount) VALUES (?,?,?,?)', [$u['id'], $monday, $boss, $c['take']]);
         $count++;
     }
     db()->commit();
@@ -475,6 +489,7 @@ function act_reopen(): void
 {
     $monday = posted_week();
     q('DELETE FROM payslips WHERE week_start = ?', [$monday]);
+    q('DELETE FROM ca_payments WHERE week_start = ?', [$monday]);
     log_action('payroll', "reopened week $monday");
     flash('Week reopened. Release it again after your corrections.');
 }
@@ -521,7 +536,7 @@ const BUTTON_LIST = [
         'page:dashboard' => 'Dashboard', 'page:people' => 'People', 'page:teams' => 'Teams', 'page:attendance' => 'Attendance', 'page:approvals' => 'Approvals', 'page:payroll' => 'Payroll',
         'page:inquiries' => 'Inquiries', 'page:website' => 'Edit website', 'page:logs' => 'History', 'page:inbox' => 'Messages', 'page:profile' => 'Profile', 'page:home' => 'View website'],
     'Attendance and pay' => ['act:sheet' => 'Save sheet / Send changes', 'ui:save_image' => 'Save as image', 'ui:pdf' => 'PDF downloads', 'act:attendance' => 'Save one day', 'act:attendance_delete' => 'Delete attendance',
-        'act:work_rules' => 'Save working hours', 'act:release' => 'Release payslips', 'act:reopen' => 'Reopen week', 'act:grade' => 'Save salary grade', 'act:salary' => 'Save salary', 'act:decide_change' => 'Approve attendance changes'],
+        'act:work_rules' => 'Save working hours', 'act:advance' => 'Add cash advance', 'act:advance_delete' => 'Delete cash advance', 'act:advance_plan' => 'Change cash advance deduction', 'act:release' => 'Release payslips', 'act:reopen' => 'Reopen week', 'act:grade' => 'Save salary grade', 'act:salary' => 'Save salary', 'act:decide_change' => 'Approve attendance changes'],
     'Requests and messages' => ['act:request' => 'Send a request', 'act:cancel_request' => 'Cancel request', 'act:decide_request' => 'Approve or reject requests', 'act:decide_name' => 'Approve name changes',
         'act:update' => 'Send update to boss', 'act:message' => 'Message a 4man', 'act:equipment' => 'Request equipment', 'act:decide_equipment' => 'Approve equipment'],
     'People and teams' => ['act:name' => 'Change own name', 'act:profile' => 'Save own details', 'act:photo' => 'Upload profile photo', 'act:person_save' => 'Save a person\'s profile',
@@ -540,4 +555,67 @@ function act_hide_buttons(): void
     set_setting('hidden', json_encode($map));
     log_action('system', 'changed which buttons are shown');
     flash('Buttons updated.');
+}
+
+function free_username(int $userId): string
+{
+    $username = strtolower(in_text('username', 30));
+    if (!preg_match('/^[a-z0-9_.-]{3,30}$/', $username)) throw new AppError('Username: 3 to 30 letters, numbers, dot, dash or underscore.');
+    if (val('SELECT 1 FROM users WHERE username = ? AND id <> ?', [$username, $userId])) throw new AppError('That username is already taken.');
+    return $username;
+}
+function act_rename_user(): void
+{
+    $u = person(in_int('id'));
+    $username = free_username((int)$u['id']);
+    q('UPDATE users SET username = ? WHERE id = ?', [$username, $u['id']]);
+    log_action('account', "changed username of {$u['name']} from {$u['username']} to $username");
+    flash("Username of {$u['name']} is now $username.");
+}
+
+// ---------- cash advance ----------
+function boss_id(int $id): int
+{
+    if (!val("SELECT 1 FROM users WHERE id = ? AND role = 'boss' AND status = 'active'", [$id])) throw new AppError('Choose the boss.');
+    return $id;
+}
+function record_advance(int $userId, int $boss, float $amount, string $date, string $note): void
+{
+    $u = manageable($userId);
+    if (!in_array($u['role'], ['crew', 'foreman'], true)) throw new AppError('Cash advance is only for crew and 4man.');
+    if ($date > today()) throw new AppError('Choose today or a past date.');
+    q('INSERT INTO cash_advances (user_id, boss_id, amount, advance_date, note, created_by, created_at) VALUES (?,?,?,?,?,?,?)', [$userId, $boss, $amount, $date, $note, me()['id'], now()]);
+    log_action('advance', "recorded cash advance of $amount for {$u['name']} from " . name_of($boss));
+}
+function act_advance(): void
+{
+    record_advance(in_int('user_id'), boss_id(in_int('boss_id')), in_num('amount', 1, 100000), in_date('advance_date'), in_text('note', 200, false));
+    flash('Cash advance saved. It comes out of the weekly salary.');
+}
+function act_advance_delete(): void
+{
+    $a = row('SELECT * FROM cash_advances WHERE id = ?', [in_int('id')]);
+    if (!$a) throw new AppError('Record not found.');
+    if (!is_dev() && (int)$a['boss_id'] !== (int)me()['id']) throw new AppError('Only ' . name_of($a['boss_id']) . ' can delete this cash advance.');
+    $left = ca_summary((int)$a['user_id'])[$a['boss_id']]['balance'] ?? 0;
+    if ($left < (float)$a['amount'] - 0.004) throw new AppError('Part of this is already deducted in a released payslip. Reopen that week first.');
+    q('DELETE FROM cash_advances WHERE id = ?', [$a['id']]);
+    log_action('advance', "deleted cash advance of {$a['amount']} of " . name_of($a['user_id']));
+    flash('Cash advance deleted.');
+}
+// How much to deduct this week. Null means as much as the pay allows.
+function plan_advance(int $userId, int $boss, string $week, ?float $amount): void
+{
+    $u = manageable($userId);
+    ensure_open((int)$u['id'], $week);
+    if (!val('SELECT 1 FROM cash_advances WHERE user_id = ? AND boss_id = ?', [$u['id'], $boss])) throw new AppError('There is no cash advance from that boss.');
+    if ($amount === null) q('DELETE FROM ca_plan WHERE user_id = ? AND week_start = ? AND boss_id = ?', [$u['id'], $week, $boss]);
+    else q('REPLACE INTO ca_plan (user_id, week_start, boss_id, amount) VALUES (?,?,?,?)', [$u['id'], $week, $boss, $amount]);
+    log_action('advance', "set cash advance deduction of {$u['name']} for week $week");
+}
+function act_advance_plan(): void
+{
+    $amount = in_text('amount', 12, false) === '' ? null : in_num('amount', 0, 100000);
+    plan_advance(in_int('user_id'), in_int('boss_id'), week_start(in_date('week')), $amount);
+    flash('Deduction saved.');
 }

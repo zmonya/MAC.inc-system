@@ -7,7 +7,7 @@ class AppError extends Exception {}
 const ROLES = ['crew' => 'Crew', 'foreman' => '4man', 'boss' => 'Boss', 'developer' => 'Developer'];
 const FEATURES = [
     'inquiries' => 'Visitor inquiry form', 'registration' => 'Crew sign-up', 'salary_requests' => 'Salary increase requests',
-    'ot_requests' => 'OT requests', 'recheck_requests' => 'Attendance recheck requests', 'equipment' => 'Equipment requests',
+    'ot_requests' => 'OT requests', 'recheck_requests' => 'Attendance recheck requests', 'advance_requests' => 'Cash advance requests', 'equipment' => 'Equipment requests',
     'messaging' => '4man updates and boss messages', 'photos' => 'Profile photo upload', 'payslips' => 'Weekly salary and payslips',
     'pdf' => 'PDF export', 'foreman_attendance' => '4man can edit attendance', 'news' => 'News on landing page', 'projects' => 'Projects on landing page',
 ];
@@ -342,9 +342,9 @@ function page_head(string $title, array $css = [], array $js = []): string
 {
     $o = '<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">'
         . '<title>' . h($title . ' | ' . setting('company')) . '</title><link rel="icon" href="' . h(logo_url()) . '">';
-    foreach (array_merge(['style'], $css) as $f) $o .= '<link rel="stylesheet" href="assets/' . $f . '.css?v=3">';
+    foreach (array_merge(['style'], $css) as $f) $o .= '<link rel="stylesheet" href="assets/' . $f . '.css?v=5">';
     $o .= '<style>:root{--red:' . color('accent') . ';--nightbg:' . color('night_bg') . ';--daybg:' . color('day_bg') . '}</style>' . hidden_css();
-    foreach (array_merge(['app'], $js) as $f) $o .= '<script src="assets/' . $f . '.js?v=3"></script>';
+    foreach (array_merge(['app'], $js) as $f) $o .= '<script src="assets/' . $f . '.js?v=5"></script>';
     return $o . '</head>';
 }
 // Sun and moon: the day / night switch.
