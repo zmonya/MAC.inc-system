@@ -124,8 +124,9 @@ ATTENDANCE SHEET (like your Excel file)
  PLUS        Not automatic for everyone. Set "PLUS per full day" (for example 50) in
              People > Open, or type the week's PLUS in the sheet.
  BENEFITS    Can be typed for each week in the sheet.
- 4man edits  Show in yellow and count only after the boss approves them. The 4man sees
-             salary only for the crew of their own team and for themselves.
+ 4man edits  The 4man marks crew and their own attendance on the Crew page. Marks show in
+             yellow and count only after the boss approves them. The 4man sees salary only
+             for the crew of their own team and for themselves.
  PDF         Button below the sheet.
  Your old Excel records are not imported; type them in if you need them.
 

@@ -203,6 +203,8 @@ function page_crew(): string
     $people = staff();
     if ($team) { $ids = team_member_ids((int)$team['id']); $people = array_values(array_filter($people, fn($u) => in_array((int)$u['id'], $ids, true))); }
     else $people = array_values(array_filter($people, fn($u) => $u['role'] === 'crew'));
+    // A 4man always sees his or her own row here, also without a team.
+    if (me()['role'] === 'foreman' && !in_array($me, array_map(fn($u) => (int)$u['id'], $people), true)) array_unshift($people, me());
     $monday = picked_week();
     $options = array_column($teams, 'name', 'id') + ['all' => 'All crew'];
     $o = '<h2>Team attendance</h2>' . sheet_picker('crew', $monday, $options, $team ? $team['id'] : 'all');

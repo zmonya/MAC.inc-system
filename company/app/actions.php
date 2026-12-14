@@ -206,7 +206,7 @@ function act_sheet(): void
         $u = person((int)$uid);
         foreach ($dates as $date => $c) {
             if ($direct) { apply_cell((int)$uid, $date, $c['value'] ?? null, $c['ot'] ?? null, $c['mult'] ?? null); continue; }
-            if ($u['role'] !== 'crew') throw new AppError('A 4man can only edit the attendance of crew.');
+            if ($u['role'] !== 'crew' && (int)$u['id'] !== (int)me()['id']) throw new AppError('A 4man can only edit crew attendance and their own.');
             check_day($u, $date);
             if (($c['value'] ?? null) === 'clear') throw new AppError('Use X for absent. Only the boss can clear a day.');
             $old = row("SELECT * FROM att_changes WHERE user_id = ? AND work_date = ? AND status = 'pending' ORDER BY id DESC LIMIT 1", [$uid, $date]);

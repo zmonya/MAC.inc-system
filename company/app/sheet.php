@@ -53,7 +53,7 @@ function sheet(array $people, string $start, ?array $salary = null, string $edit
         $pending = [];
         if ($edit) foreach (rows("SELECT * FROM att_changes WHERE user_id = ? AND status = 'pending' AND work_date BETWEEN ? AND ? ORDER BY id", [$id, $start, $end]) as $c) $pending[$c['work_date']] = $c;
         $p = week_pay($u, $start);
-        $open = !$p['released'] && $u['status'] === 'active' && ($edit === 'boss' || ($edit === 'foreman' && $u['role'] === 'crew' && $id !== (int)me()['id']));
+        $open = !$p['released'] && $u['status'] === 'active' && ($edit === 'boss' || ($edit === 'foreman' && ($u['role'] === 'crew' || $id === (int)me()['id'])));
         $o .= '<tr><td class="name" title="' . h($u['name']) . '">' . h($u['name']) . '</td>';
         foreach ($dates as $d) {
             $a = $records[$d] ?? null;
