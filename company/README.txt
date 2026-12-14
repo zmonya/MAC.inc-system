@@ -59,16 +59,16 @@ EDIT WEBSITE (boss)
  Social links: Edit website > Contact. Logo and colors: Edit website > New project.
 
 CASH ADVANCE
- Add          Boss > Attendance (Per week) > "+ Add cash advance": who, which boss,
-              amount, date.
+ Sheet        Boss > Attendance (Per week): type the amount in the CASH ADVANCE box of
+              the person and press Save sheet. Each boss types their own; the
+              developer has a box for each boss.
+ Or           "+ Add cash advance" under the sheet (with date and note).
  Ask          Crew and 4man can ask a chosen boss on Profile or Requests. Only that boss
               (or the developer) can approve, and may change the amount.
- Deduction    The whole balance comes out of the weekly salary, up to what the pay
-              allows. To take less, type the amount in the CASH ADVANCE DEDUCTION box of the
-              sheet and press Save sheet (or under "Deducted this week" and press Set).
-              What is left goes to the next week. The oldest advance is paid first.
- When paid    The balance goes down only when payslips are RELEASED (Payroll). Before
-              that the week shows an estimate. "Reopen" puts the balance back.
+ Deduction    Comes out of that week's salary by itself, up to what the pay allows. A week
+              with no attendance has no pay, so nothing is taken yet. What is left goes to
+              the next week. To take less, type the amount in CASH ADVANCE DEDUCTION.
+ Balance      Goes down as soon as there is pay. RELEASE (Payroll) locks the week.
  Per boss     Each boss has a separate balance. Crew and 4man see it on Profile.
  Delete       Only the boss who gave it (or the developer), and not after part of it
               was deducted in a released payslip.
@@ -124,11 +124,20 @@ ATTENDANCE SHEET (like your Excel file)
  PLUS        Not automatic for everyone. Set "PLUS per full day" (for example 50) in
              People > Open, or type the week's PLUS in the sheet.
  BENEFITS    Can be typed for each week in the sheet.
- 4man edits  The 4man marks crew and their own attendance on the Crew page. Marks show in
-             yellow and count only after the boss approves them. The 4man sees salary only
-             for the crew of their own team and for themselves.
+ 4man edits  The 4man changes attendance like the boss (days, OT, double and triple pay)
+             on the Crew page, for crew and for themselves. It saves at once, with no
+             approval, and is written in History. The 4man cannot change PLUS, benefits
+             or cash advance. Developer > System can switch this off.
  PDF         Button below the sheet.
  Your old Excel records are not imported; type them in if you need them.
+
+IMPORT USERS FROM EXCEL (developer)
+ People > "Import users from Excel". One row per person:
+     name/username    password    role (crew or 4man)    salary (per day, may be empty)
+ .xlsx or .csv. "Download the example file" shows the layout. A name with spaces gets a
+ username with a dot: Juan Cruz logs in as juan.cruz. If one row is wrong, nothing is
+ imported and the message names the row. Up to 150 people at a time.
+ Delete the file afterwards, and tell people to change short passwords.
 
 NAMES AND PASSWORDS
  Change name      Profile > "My name". Crew names need approval by the boss or a 4man;
@@ -159,7 +168,7 @@ WHO CAN DO WHAT
  Crew       own attendance, weekly pay, payslips, salary history, 13th month, benefit
             numbers, photo, own cash advance, requests (cash advance, salary increase, OT,
             attendance recheck)
- 4man       everything crew can, plus crew attendance (boss approves changes), approve
+ 4man       everything crew can, plus crew and own attendance (saves at once), approve
             crew name changes, equipment requests, updates to boss, salary sheet and PDF
             of the crew in own teams
  Boss       approvals, accounts, promote, teams, salaries, attendance, cash advance,

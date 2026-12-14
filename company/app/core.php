@@ -342,9 +342,9 @@ function page_head(string $title, array $css = [], array $js = []): string
 {
     $o = '<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">'
         . '<title>' . h($title . ' | ' . setting('company')) . '</title><link rel="icon" href="' . h(logo_url()) . '">';
-    foreach (array_merge(['style'], $css) as $f) $o .= '<link rel="stylesheet" href="assets/' . $f . '.css?v=5">';
+    foreach (array_merge(['style'], $css) as $f) $o .= '<link rel="stylesheet" href="assets/' . $f . '.css?v=6">';
     $o .= '<style>:root{--red:' . color('accent') . ';--nightbg:' . color('night_bg') . ';--daybg:' . color('day_bg') . '}</style>' . hidden_css();
-    foreach (array_merge(['app'], $js) as $f) $o .= '<script src="assets/' . $f . '.js?v=5"></script>';
+    foreach (array_merge(['app'], $js) as $f) $o .= '<script src="assets/' . $f . '.js?v=6"></script>';
     return $o . '</head>';
 }
 // Sun and moon: the day / night switch.

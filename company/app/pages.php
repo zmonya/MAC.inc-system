@@ -65,7 +65,7 @@ function page_pay(): string
             . payslip_picker($monday) . (gcash_text($u) !== '' ? '<p><b>GCash:</b> ' . h(gcash_text($u)) . '</p>' : '<p class="muted">Add your GCash number on your <a href="index.php?p=profile">Profile</a>.</p>') . table(['Item', 'Amount'], [
                 ['Days attended', num($p['days'])], ['OT hours', num($p['ot_hours'])], ['Basic pay', money($p['basic'])], ['OT pay', money($p['ot_pay'])], ['PLUS', money($p['plus_pay'])],
                 ['<b>Gross pay</b>', '<b>' . money($p['gross']) . '</b>'],
-                ['SSS', money($p['ded_sss'])], ['PhilHealth', money($p['ded_philhealth'])], ['Pag-IBIG', money($p['ded_pagibig'])], ['Tax', money($p['ded_tax'])], ['Other', money($p['ded_other'])], ['<b>Total benefits</b>', '<b>' . money($p['total_ded']) . '</b>'], ['Cash advance deduction', money($p['ca_deduct'])],
+                ['SSS', money($p['ded_sss'])], ['PhilHealth', money($p['ded_philhealth'])], ['Pag-IBIG', money($p['ded_pagibig'])], ['Tax', money($p['ded_tax'])], ['Other', money($p['ded_other'])], ['<b>Total benefits</b>', '<b>' . money($p['total_ded']) . '</b>'], ['Cash advance taken this week', money(array_sum(week_given((int)$u['id'], $monday)))], ['Cash advance deduction', money($p['ca_deduct'])],
                 ['<b>Net pay</b>', '<b>' . money($p['net']) . '</b>']]);
         if (feature('pdf')) $o .= '<p data-btn="ui:pdf"><a class="btn" href="index.php?pdf=payslip&amp;week=' . h($monday) . '">Download payslip (PDF)</a></p>';
         $o .= '<h3>Salary audit: rate changes</h3>' . salary_history_table((int)$u['id']);
@@ -218,9 +218,7 @@ function page_crew(): string
     $names = rows("SELECT r.* FROM requests r JOIN users u ON u.id = r.user_id WHERE r.type = 'name' AND r.status = 'pending' AND u.role = 'crew' ORDER BY r.id");
     if ($names) $o .= '<h3>Name changes to approve</h3>' . table(['Now', 'New name', 'Decision'], array_map(fn($r) => [h(name_of($r['user_id'])), h($r['new_name']),
         button('Approve', 'decide_name', ['id' => $r['id'], 'decision' => 'approve']) . button('Reject', 'decide_name', ['id' => $r['id'], 'decision' => 'reject'], 'quiet')], $names));
-    $sql = 'SELECT * FROM att_changes' . (is_dev() ? '' : ' WHERE requested_by = ?') . ' ORDER BY id DESC LIMIT 30';
-    return $o . '<h3>Sent for approval</h3>' . table(['Name', 'Date', 'Day', 'OT', 'Status'], array_map(fn($c) => [h(name_of($c['user_id'])), h($c['work_date']), h(change_mark($c)),
-        $c['ot_hours'] === null ? 'keep' : num($c['ot_hours']), badge($c['status'])], rows($sql, is_dev() ? [] : [$me])));
+    return $o;
 }
 function change_mark(array $c): string
 {

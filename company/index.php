@@ -76,6 +76,13 @@ try {
 
     // Private pictures and spreadsheet downloads
     if (isset($_GET['file'])) { need_role('foreman', 'boss'); send_file(get_str('file')); }
+    if (get_str('csv') === 'users') {                          // example file for the user import
+        need_role('developer');
+        header('Content-Type: text/csv; charset=utf-8');
+        header('Content-Disposition: attachment; filename="users-example.csv"');
+        echo "\xEF\xBB\xBFname/username,password,role,salary\r\nJuan Cruz,juan1234,crew,600\r\nPedro Santos,pedro1234,4man,700\r\n";
+        exit;
+    }
     if (isset($_GET['csv'])) { need_role('foreman', 'boss'); inventory_csv(get_str('csv') === 'receipts' ? 'receipts' : 'inventory'); }
 
     // PDF downloads

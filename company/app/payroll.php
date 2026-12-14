@@ -189,7 +189,7 @@ function week_base(array $u, string $monday): array
 // Weeks are worked through in order, from the first advance up to the asked week, so that money
 // already deducted (or due to be deducted) in an earlier week is never taken twice.
 // Returns, for the asked week, boss id => ['before' => still owed, 'take' => deducted this week].
-function ca_week(array $u, string $week): array
+function ca_week(array $u, string $week, array &$open = []): array
 {
     $uid = (int)$u['id'];
     $advances = rows('SELECT boss_id, amount, advance_date FROM cash_advances WHERE user_id = ? AND advance_date <= ? ORDER BY advance_date, id', [$uid, add_days($week, 6)]);
@@ -223,18 +223,31 @@ function ca_week(array $u, string $week): array
             $take = round(max(0, min($left, $room, $plan[$w][$b] ?? $left)), 2);
             if ($w === $week && $left > 0) $out[$b] = ['before' => $left, 'take' => $take];
             $owed[$b] = round($owed[$b] - $take, 2);
+            $open[$b] = round(($open[$b] ?? 0) + $take, 2);
             $room = round($room - $take, 2);
         }
     }
     return $out;
 }
-// Totals for one person, per boss: taken, deducted in released payslips, still to pay.
-function ca_summary(int $userId): array
+// Cash advance given to a person in one week, boss id => amount.
+function week_given(int $userId, string $week): array
+{
+    return array_map('floatval', array_column(rows('SELECT boss_id, SUM(amount) AS s FROM cash_advances WHERE user_id = ? AND advance_date BETWEEN ? AND ? GROUP BY boss_id ORDER BY boss_id', [$userId, $week, add_days($week, 6)]), 's', 'boss_id'));
+}
+// Totals for one person, per boss: taken, deducted, still to pay. Deducted counts every week up to
+// this one as soon as it has pay. $releasedOnly counts only what released payslips locked in.
+function ca_summary(int $userId, bool $releasedOnly = false): array
 {
     $out = [];
     foreach (rows('SELECT boss_id, SUM(amount) AS s FROM cash_advances WHERE user_id = ? GROUP BY boss_id ORDER BY boss_id', [$userId]) as $r) $out[$r['boss_id']] = ['taken' => (float)$r['s'], 'paid' => 0.0];
     foreach (rows('SELECT boss_id, SUM(amount) AS s FROM ca_payments WHERE user_id = ? GROUP BY boss_id', [$userId]) as $r)
         $out[$r['boss_id']] = ['taken' => $out[$r['boss_id']]['taken'] ?? 0.0, 'paid' => (float)$r['s']];
+    $u = row('SELECT * FROM users WHERE id = ?', [$userId]);
+    if (!$releasedOnly && $u && $out) {
+        $open = [];
+        ca_week($u, week_start(today()), $open);
+        foreach ($open as $boss => $amount) if (isset($out[$boss])) $out[$boss]['paid'] = round($out[$boss]['paid'] + $amount, 2);
+    }
     foreach ($out as &$o) $o['balance'] = round($o['taken'] - $o['paid'], 2);
     return $out;
 }

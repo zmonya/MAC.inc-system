@@ -41,7 +41,7 @@ function actions(): array
         'inv_decide' => [BOSS, null, 'act_inv_decide'], 'inv_deliver' => [BOSS, null, 'act_inv_deliver'],
         'receipt_save' => [['foreman', 'boss'], null, 'act_receipt_save'], 'receipt_delete' => [BOSS, null, 'act_receipt_delete'],
         'hide_buttons' => [DEV, null, 'act_hide_buttons'],
-        'system' => [DEV, null, 'act_system'], 'create_user' => [DEV, null, 'act_create_user'], 'impersonate' => [DEV, null, 'act_impersonate'],
+        'system' => [DEV, null, 'act_system'], 'create_user' => [DEV, null, 'act_create_user'], 'import_users' => [DEV, null, 'act_import_users'], 'impersonate' => [DEV, null, 'act_impersonate'],
         'broadcast' => [DEV, null, 'act_broadcast'],
     ];
 }
@@ -176,27 +176,30 @@ function act_sheet(): void
 {
     $changes = json_decode(in_text('changes', 200000), true);
     if (!is_array($changes) || !$changes) throw new AppError('Nothing was changed.');
-    $direct = has_role('boss');
-    if (!$direct) need_feature('foreman_attendance');
-    $days = []; $weeks = []; $advances = [];
+    // A 4man edits attendance like a boss. Money boxes stay with the boss.
+    $boss = has_role('boss');
+    if (!$boss) need_feature('foreman_attendance');
+    $days = []; $weeks = []; $advances = []; $given = [];
     foreach ($changes as $key => $v) {
         $parts = explode('|', (string)$key);
         if (count($parts) !== 3 || !is_string($v) || !valid_date($parts[2])) throw new AppError('The sheet data is not valid. Reload the page.');
         [$uid, $field, $date] = $parts;
         if ($field === 'day') {
             if (!preg_match('/^(|X|(1|0\.5)(x[23])?)$/', $v)) throw new AppError('A day can only be 1, 0.5, X or empty.');
-            if (!$direct && str_contains($v, 'x')) throw new AppError('Only the boss can set double or triple pay.');
             [$mark, $mult] = explode('x', $v . (str_contains($v, 'x') ? '' : 'x1'), 2) + [1 => '1'];
             if ($v === 'X') { $mark = 'X'; $mult = 1; }
             $days[$uid][$date]['value'] = $v === '' ? 'clear' : ($mark === 'X' ? 0.0 : (float)$mark);
-            if ($direct) $days[$uid][$date]['mult'] = (int)$mult;
+            $days[$uid][$date]['mult'] = (int)$mult;
         } elseif ($field === 'ot') {
             if ($v !== '' && (!is_numeric($v) || $v < 0 || $v > 16)) throw new AppError('OT hours must be from 0 to 16.');
             $days[$uid][$date]['ot'] = round((float)$v, 2);
-        } elseif (in_array($field, ['plus', 'ded'], true) && $direct) {
+        } elseif (in_array($field, ['plus', 'ded'], true) && $boss) {
             if ($v !== '' && (!is_numeric($v) || $v < 0 || $v > 100000)) throw new AppError('PLUS and deduction must be 0 or more.');
             $weeks[$uid][week_start($date)][$field] = $v === '' ? null : round((float)$v, 2);
-        } elseif (preg_match('/^ca(\d+)$/', $field, $m) && $direct && !is_hidden('act:advance_plan')) {
+        } elseif (preg_match('/^adv(\d+)$/', $field, $m) && $boss && !is_hidden('act:advance') && (is_dev() || (int)$m[1] === (int)me()['id'])) {
+            if ($v !== '' && (!is_numeric($v) || $v < 0 || $v > 100000)) throw new AppError('The cash advance must be 0 or more.');
+            $given[] = [(int)$uid, (int)$m[1], week_start($date), round((float)$v, 2)];
+        } elseif (preg_match('/^ca(\d+)$/', $field, $m) && $boss && !is_hidden('act:advance_plan')) {
             if ($v !== '' && (!is_numeric($v) || $v < 0 || $v > 100000)) throw new AppError('The cash advance deduction must be 0 or more.');
             $advances[] = [(int)$uid, (int)$m[1], week_start($date), $v === '' ? null : round((float)$v, 2)];
         } else throw new AppError('You do not have permission to change that.');
@@ -204,15 +207,13 @@ function act_sheet(): void
     db()->beginTransaction();
     foreach ($days as $uid => $dates) {
         $u = person((int)$uid);
+        if (!$boss && $u['role'] !== 'crew' && (int)$u['id'] !== (int)me()['id']) throw new AppError('A 4man can only edit crew attendance and their own.');
         foreach ($dates as $date => $c) {
-            if ($direct) { apply_cell((int)$uid, $date, $c['value'] ?? null, $c['ot'] ?? null, $c['mult'] ?? null); continue; }
-            if ($u['role'] !== 'crew' && (int)$u['id'] !== (int)me()['id']) throw new AppError('A 4man can only edit crew attendance and their own.');
-            check_day($u, $date);
-            if (($c['value'] ?? null) === 'clear') throw new AppError('Use X for absent. Only the boss can clear a day.');
-            $old = row("SELECT * FROM att_changes WHERE user_id = ? AND work_date = ? AND status = 'pending' ORDER BY id DESC LIMIT 1", [$uid, $date]);
-            q("UPDATE att_changes SET status = 'replaced' WHERE user_id = ? AND work_date = ? AND status = 'pending'", [$uid, $date]);
-            q('INSERT INTO att_changes (user_id, work_date, day_value, ot_hours, requested_by, status, created_at) VALUES (?,?,?,?,?,?,?)',
-                [$uid, $date, $c['value'] ?? $old['day_value'] ?? null, $c['ot'] ?? $old['ot_hours'] ?? null, me()['id'], 'pending', now()]);
+            apply_cell((int)$uid, $date, $c['value'] ?? null, $c['ot'] ?? null, $c['mult'] ?? null);
+            if (!$boss) {
+                q("UPDATE att_changes SET status = 'replaced' WHERE user_id = ? AND work_date = ? AND status = 'pending'", [$uid, $date]);
+                log_action('attendance', "4man changed $date of {$u['name']}");
+            }
         }
     }
     foreach ($weeks as $uid => $list) {
@@ -225,10 +226,10 @@ function act_sheet(): void
             log_action('payroll', "changed PLUS/deduction of {$u['name']} for week $start");
         }
     }
-    foreach ($advances as [$uid, $boss, $week, $amount]) plan_advance($uid, $boss, $week, $amount);
+    foreach ($given as [$uid, $from, $week, $amount]) set_week_advance($uid, $from, $week, $amount);
+    foreach ($advances as [$uid, $from, $week, $amount]) plan_advance($uid, $from, $week, $amount);
     db()->commit();
-    if (!$direct) log_action('att_change', 'sent attendance sheet changes to the boss');
-    flash($direct ? 'Sheet saved.' : 'Sent to the boss for approval. It counts for pay after approval.');
+    flash('Sheet saved.');
 }
 
 // ---------- names ----------
@@ -519,6 +520,127 @@ function act_create_user(): string
     flash('Account created.');
     return "p=person&id=$id";
 }
+// Rows of the first sheet of an .xlsx file, or of a .csv file, as arrays of text.
+function sheet_rows(array $f): array
+{
+    if ($f['error'] !== UPLOAD_ERR_OK || $f['size'] > 1024 * 1024) throw new AppError('The file must be smaller than 1 MB.');
+    $data = (string)file_get_contents($f['tmp_name']);
+    if (strncmp($data, "PK", 2) !== 0) {                       // CSV
+        if (strncmp($data, "\xEF\xBB\xBF", 3) === 0) $data = substr($data, 3);
+        if (!mb_check_encoding($data, 'UTF-8')) $data = mb_convert_encoding($data, 'UTF-8', 'Windows-1252');
+        if (str_contains($data, "\0")) throw new AppError('Choose an Excel (.xlsx) or CSV file.');
+        $lines = preg_split('/\r\n|\n|\r/', $data);
+        $sep = ','; foreach ([';', "\t"] as $s) if (substr_count($lines[0], $s) > substr_count($lines[0], $sep)) $sep = $s;
+        return array_map(fn($line) => array_map('strval', str_getcsv($line, $sep, '"', '')), $lines);
+    }
+    if (!class_exists('ZipArchive') || !function_exists('simplexml_load_string')) throw new AppError('This server cannot open .xlsx. In Excel use "Save as" CSV and upload that.');
+    $zip = new ZipArchive();
+    if ($zip->open($f['tmp_name']) !== true) throw new AppError('That Excel file could not be opened.');
+    $read = function (string $name) use ($zip) {
+        $stat = $zip->statName($name);
+        if (!$stat) return null;
+        if ($stat['size'] > 8 * 1024 * 1024) throw new AppError('The Excel file is too large.');
+        $xml = simplexml_load_string((string)$zip->getFromName($name), SimpleXMLElement::class, LIBXML_NONET);
+        if ($xml === false) throw new AppError('That Excel file could not be read.');
+        return $xml;
+    };
+    $text = function (SimpleXMLElement $node): string {       // plain text, or text in styled pieces
+        $out = (string)$node->t;
+        foreach (($node->r ?? []) as $run) $out .= (string)$run->t;
+        return $out;
+    };
+    $shared = [];
+    if ($xml = $read('xl/sharedStrings.xml')) foreach (($xml->si ?? []) as $si) $shared[] = $text($si);
+    $sheet = $read('xl/worksheets/sheet1.xml');
+    for ($i = 0; !$sheet && $i < $zip->numFiles; $i++)
+        if (preg_match('~^xl/worksheets/[^/]+\.xml$~', (string)$zip->getNameIndex($i))) $sheet = $read($zip->getNameIndex($i));
+    if (!$sheet) throw new AppError('The Excel file has no sheet.');
+    $out = [];
+    foreach (($sheet->sheetData->row ?? []) as $row) {
+        $cells = []; $next = 0;
+        foreach ($row->c as $c) {
+            $col = $next;
+            if (preg_match('/^([A-Z]{1,2})\d+$/', (string)$c['r'], $m)) { $col = 0; foreach (str_split($m[1]) as $ch) $col = $col * 26 + ord($ch) - 64; $col--; }
+            $next = $col + 1;
+            if ($col > 20) continue;
+            $type = (string)$c['t']; $value = (string)$c->v;
+            if ($type === 's') $value = $shared[(int)$value] ?? '';
+            elseif ($type === 'inlineStr') $value = $text($c->is);
+            elseif ($type === '' && is_numeric($value) && stripos($value, 'e') !== false) $value = rtrim(rtrim(sprintf('%.4F', (float)$value), '0'), '.');
+            $cells[$col] = $value;
+        }
+        $line = [];
+        for ($i = 0, $last = $cells ? max(array_keys($cells)) : -1; $i <= $last; $i++) $line[] = $cells[$i] ?? '';
+        $out[] = $line;
+        if (count($out) > 1000) break;
+    }
+    return $out;
+}
+function username_from(string $name): string
+{
+    $name = strtr(mb_strtolower($name), ['ñ' => 'n', 'á' => 'a', 'é' => 'e', 'í' => 'i', 'ó' => 'o', 'ú' => 'u', 'ü' => 'u']);
+    $name = preg_replace(['/\s+/', '/[^a-z0-9_.-]/', '/\.{2,}/'], ['.', '', '.'], trim($name));
+    return substr(trim($name, '.'), 0, 30);
+}
+function act_import_users(): void
+{
+    $f = $_FILES['sheet'] ?? null;
+    if (!$f || is_array($f['error']) || $f['error'] === UPLOAD_ERR_NO_FILE) throw new AppError('Choose the Excel file first.');
+    $start = in_date('effective');
+    $lines = sheet_rows($f);
+    // Find the columns by their titles; without titles they are name, password, role, salary.
+    $col = ['name' => 0, 'username' => null, 'password' => 1, 'role' => 2, 'salary' => 3];
+    $head = null;
+    foreach (array_slice($lines, 0, 10, true) as $i => $line) if (preg_grep('/pass/i', $line)) { $head = $i; break; }
+    if ($head !== null) {
+        $col = ['name' => null, 'username' => null, 'password' => null, 'role' => null, 'salary' => null];
+        foreach ($lines[$head] as $i => $title) {
+            $t = strtolower(trim($title));
+            if (str_contains($t, 'pass')) $col['password'] ??= $i;
+            elseif (str_contains($t, 'name') && str_contains($t, 'user') && !str_contains($t, '/')) $col['username'] ??= $i;
+            elseif (str_contains($t, 'name')) $col['name'] ??= $i;
+            elseif (str_contains($t, 'user')) $col['username'] ??= $i;
+            elseif (str_contains($t, 'role') || str_contains($t, 'rule')) $col['role'] ??= $i;
+            elseif (str_contains($t, 'salary') || str_contains($t, 'rate')) $col['salary'] ??= $i;
+        }
+        $col['name'] ??= $col['username'];
+        if ($col['name'] === null || $col['role'] === null) throw new AppError('The file needs the columns name/username, password, role and salary.');
+        $lines = array_slice($lines, $head + 1, null, true);
+    }
+    $people = []; $errors = []; $used = [];
+    foreach ($lines as $i => $line) {
+        $get = fn($k) => $col[$k] === null ? '' : trim((string)($line[$col[$k]] ?? ''));
+        if (trim(implode('', $line)) === '') continue;
+        $name = $get('name'); $password = $get('password'); $salary = str_replace(['₱', ',', ' '], '', $get('salary'));
+        $username = $get('username') !== '' ? strtolower($get('username')) : username_from($name);
+        $role = ['crew' => 'crew', 'cruw' => 'crew', '4man' => 'foreman', 'foreman' => 'foreman', 'fourman' => 'foreman'][str_replace([' ', '-'], '', strtolower($get('role')))] ?? null;
+        $why = match (true) {
+            $name === '' || mb_strlen($name) > 100 => 'the name is missing or too long',
+            !preg_match('/^[a-z0-9_.-]{3,30}$/', $username) => "username \"$username\" must be 3 to 30 letters or numbers",
+            isset($used[$username]) => "username $username is twice in the file",
+            (bool)val('SELECT 1 FROM users WHERE username = ?', [$username]) => "username $username is already taken",
+            $password === '' || strlen($password) > 72 => 'the password is missing or too long',
+            $role === null => 'the role must be crew or 4man',
+            $salary !== '' && (!is_numeric($salary) || $salary < 1 || $salary > 100000) => 'the salary must be a number (pay per day)',
+            default => null,
+        };
+        $used[$username] = true;
+        if ($why) $errors[] = 'Row ' . ($i + 1) . ": $why";
+        else $people[] = [$username, $name, $password, $role, $salary === '' ? null : round((float)$salary, 2)];
+    }
+    if ($errors) throw new AppError('Nothing was imported. ' . implode('. ', array_slice($errors, 0, 8)) . (count($errors) > 8 ? '. And ' . (count($errors) - 8) . ' more rows.' : '.'));
+    if (!$people) throw new AppError('The file has no people in it.');
+    if (count($people) > 150) throw new AppError('Import at most 150 people at a time.');
+    db()->beginTransaction();
+    foreach ($people as [$username, $name, $password, $role, $daily]) {
+        q('INSERT INTO users (username, pass, role, status, name, position, phone, created_at) VALUES (?,?,?,?,?,?,?,?)',
+            [$username, password_hash($password, PASSWORD_DEFAULT), $role, 'active', $name, '', '', now()]);
+        if ($daily !== null) set_salary((int)db()->lastInsertId(), $daily, ot_default($daily), $start, 'Excel import');
+    }
+    db()->commit();
+    log_action('account', 'imported ' . count($people) . ' accounts from Excel');
+    flash(count($people) . ' accounts created: ' . implode(', ', array_slice(array_column($people, 0), 0, 20)) . (count($people) > 20 ? '…' : '') . '.');
+}
 function act_impersonate(): string
 {
     $u = person(in_int('id'));
@@ -587,6 +709,26 @@ function record_advance(int $userId, int $boss, float $amount, string $date, str
     q('INSERT INTO cash_advances (user_id, boss_id, amount, advance_date, note, created_by, created_at) VALUES (?,?,?,?,?,?,?)', [$userId, $boss, $amount, $date, $note, me()['id'], now()]);
     log_action('advance', "recorded cash advance of $amount for {$u['name']} from " . name_of($boss));
 }
+// The CASH ADVANCE box of the sheet: makes this boss's total for the week equal to $amount.
+function set_week_advance(int $userId, int $boss, string $week, float $amount): void
+{
+    $u = manageable($userId);
+    if ($week > today()) throw new AppError('Choose this week or an earlier week.');
+    ensure_open((int)$u['id'], $week);
+    $diff = round($amount - (week_given((int)$u['id'], $week)[$boss] ?? 0), 2);
+    if ($diff > 0) { record_advance((int)$u['id'], boss_id($boss), $diff, min(today(), add_days($week, 6)), ''); return; }
+    if ($diff == 0) return;
+    if ((ca_summary((int)$u['id'], true)[$boss]['balance'] ?? 0) < -$diff - 0.004) throw new AppError('Part of this is already deducted in a released payslip. Reopen that week first.');
+    $less = -$diff;                                        // take it off the newest records first
+    foreach (rows('SELECT * FROM cash_advances WHERE user_id = ? AND boss_id = ? AND advance_date BETWEEN ? AND ? ORDER BY advance_date DESC, id DESC', [$u['id'], $boss, $week, add_days($week, 6)]) as $a) {
+        if ($less <= 0.004) break;
+        $cut = min($less, (float)$a['amount']);
+        if ($cut >= (float)$a['amount'] - 0.004) q('DELETE FROM cash_advances WHERE id = ?', [$a['id']]);
+        else q('UPDATE cash_advances SET amount = ? WHERE id = ?', [round($a['amount'] - $cut, 2), $a['id']]);
+        $less = round($less - $cut, 2);
+    }
+    log_action('advance', "changed cash advance of {$u['name']} for week $week to $amount from " . name_of($boss));
+}
 function act_advance(): void
 {
     record_advance(in_int('user_id'), boss_id(in_int('boss_id')), in_num('amount', 1, 100000), in_date('advance_date'), in_text('note', 200, false));
@@ -597,7 +739,7 @@ function act_advance_delete(): void
     $a = row('SELECT * FROM cash_advances WHERE id = ?', [in_int('id')]);
     if (!$a) throw new AppError('Record not found.');
     if (!is_dev() && (int)$a['boss_id'] !== (int)me()['id']) throw new AppError('Only ' . name_of($a['boss_id']) . ' can delete this cash advance.');
-    $left = ca_summary((int)$a['user_id'])[$a['boss_id']]['balance'] ?? 0;
+    $left = ca_summary((int)$a['user_id'], true)[$a['boss_id']]['balance'] ?? 0;
     if ($left < (float)$a['amount'] - 0.004) throw new AppError('Part of this is already deducted in a released payslip. Reopen that week first.');
     q('DELETE FROM cash_advances WHERE id = ?', [$a['id']]);
     log_action('advance', "deleted cash advance of {$a['amount']} of " . name_of($a['user_id']));

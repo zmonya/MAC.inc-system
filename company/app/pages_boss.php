@@ -23,7 +23,10 @@ function page_people(): string
     $sql = 'SELECT * FROM users' . (is_dev() ? '' : " WHERE role IN ('crew','foreman')") . " ORDER BY status = 'pending' DESC, role, name";
     $o = '<h2>People</h2><p class="muted">' . (is_dev() ? 'Open a person to edit their account or set a new password.' : 'Open a person to edit their profile or set a new password.') . '</p>';
     if (is_dev()) $o .= '<div class="grid">' . form_open('create_user') . '<h3>Create an account</h3>' . select('Role', 'role', ROLES) . field('Full name', 'name') . field('Position', 'position', '', 'text', '')
-        . field('Phone', 'phone', '', 'tel', '') . field('Username', 'username') . field('Password', 'password', '', 'password', 'required minlength="8"') . '<button>Create account</button></form></div>';
+        . field('Phone', 'phone', '', 'tel', '') . field('Username', 'username') . field('Password', 'password', '', 'password', 'required minlength="8"') . '<button>Create account</button></form>'
+        . form_open('import_users', [], true) . '<h3>Import users from Excel</h3><p class="muted">One person per row with these columns: <b>name/username</b>, <b>password</b>, <b>role</b> (crew or 4man), <b>salary</b> (pay per day, may be empty).</p>'
+        . '<p><a href="index.php?csv=users">Download the example file</a></p>' . field('Excel (.xlsx) or CSV file', 'sheet', '', 'file', 'required accept=".xlsx,.csv"')
+        . field('Salary starts on', 'effective', substr(today(), 0, 8) . '01', 'date') . '<button>Import users</button></form></div>';
     return $o . table(['', 'Name', 'Username', 'Role', 'Status', 'Actions'], array_map(function ($u) {
         $actions = '<a class="btn" href="index.php?p=person&amp;id=' . $u['id'] . '">Open</a>';
         if ($u['status'] === 'pending') $actions .= button('Approve', 'account', ['id' => $u['id'], 'do' => 'approve']) . button('Reject', 'account', ['id' => $u['id'], 'do' => 'reject'], 'quiet', 'Reject?');
@@ -129,8 +132,9 @@ function page_attendance(): string
 }
 function page_approvals(): string
 {
-    $o = '<h2>Approvals</h2><h3>Attendance changes from 4man</h3>';
-    $o .= table(['Name', 'Date', 'Now recorded', 'New', 'Note', 'Sent by', 'Decision'], array_map(function ($c) {
+    $o = '<h2>Approvals</h2>';
+    // The 4man now saves directly; this list only shows changes sent before that.
+    if (val("SELECT 1 FROM att_changes WHERE status = 'pending'")) $o .= '<h3>Attendance changes from 4man</h3>' . table(['Name', 'Date', 'Now recorded', 'New', 'Note', 'Sent by', 'Decision'], array_map(function ($c) {
         $old = row('SELECT * FROM attendance WHERE user_id = ? AND work_date = ?', [$c['user_id'], $c['work_date']]);
         $now = $old ? (day_value($old) > 0 ? num(day_value($old)) : 'X') . ', OT ' . num($old['ot_hours']) : 'nothing';
         return [h(name_of($c['user_id'])), h($c['work_date']), h($now), h(change_mark($c)) . ', OT ' . ($c['ot_hours'] === null ? 'keep' : num($c['ot_hours'])), h($c['note']), h(name_of($c['requested_by'])),
@@ -165,14 +169,14 @@ function page_payroll(): string
         $p = week_pay($u, $monday);
         if ($u['status'] !== 'active' && $p['gross'] <= 0) continue;
         $total += $p['net'];
-        $body[] = ['<a href="index.php?p=person&amp;id=' . $u['id'] . '">' . h($u['name']) . '</a>', num($p['days']), num($p['hours']), num($p['ot_hours']), money($p['basic']), money($p['ot_pay']), money($p['plus_pay']), money($p['gross']), money($p['total_ded']), money($p['ca_deduct']), money($p['net']), h(gcash_text($u)) ?: '-', badge($p['released'] ? 'released' : 'estimate')];
+        $body[] = ['<a href="index.php?p=person&amp;id=' . $u['id'] . '">' . h($u['name']) . '</a>', num($p['days']), num($p['hours']), num($p['ot_hours']), money($p['basic']), money($p['ot_pay']), money($p['plus_pay']), money($p['gross']), money($p['total_ded']), money(array_sum(week_given((int)$u['id'], $monday))), money($p['ca_deduct']), money($p['net']), h(gcash_text($u)) ?: '-', badge($p['released'] ? 'released' : 'estimate')];
     }
     $o = '<h2>Payroll</h2>' . filter_form('payroll', '<label>Week of<input type="date" name="week" value="' . h($monday) . '"></label>')
         . '<p>Week ' . h($monday) . ' to ' . h(add_days($monday, 6)) . '. Total net pay: <b>' . money($total) . '</b></p><div class="actions">'
         . button('Release payslips', 'release', ['week' => $monday], '', 'Release?') . button('Reopen week', 'reopen', ['week' => $monday], 'quiet', 'Reopen?');
     if (feature('pdf')) $o .= '<a class="btn" data-btn="ui:pdf" href="index.php?pdf=all&amp;week=' . h($monday) . '">Salary of everyone (PDF)</a>';
     $o .= '</div><p class="muted">Releasing saves the payslips and locks the attendance for that week.</p>'
-        . table(['Name', 'Days', 'Hours', 'OT', 'Basic', 'OT pay', 'Plus', 'Gross', 'Benefits', 'Cash advance deduction', 'Net', 'GCash', 'Status'], $body);
+        . table(['Name', 'Days', 'Hours', 'OT', 'Basic', 'OT pay', 'Plus', 'Gross', 'Benefits', 'Cash advance', 'Cash advance deduction', 'Net', 'GCash', 'Status'], $body);
     $year = (int)substr($monday, 0, 4);
     $o .= "<h3>13th month pay, $year</h3>" . table(['Name', 'Basic pay earned', '13th month'], array_map(function ($u) use ($year) {
         $t = thirteenth_month((int)$u['id'], $year);

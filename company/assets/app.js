@@ -101,7 +101,7 @@
     });
     document.addEventListener('change', function (e) {
       var input = e.target;
-      if (input.type !== 'file' || !input.files.length || input.closest('.editor')) return;
+      if (input.type !== 'file' || !input.files.length || input.closest('.editor') || !/image/.test(input.accept)) return;
       var form = input.form, files = Array.prototype.slice.call(input.files), kind = input.getAttribute('data-crop') || 'record';
       if (files.length > 10) { window.alert('Add at most 10 pictures at a time. You can add more after saving.'); files = files.slice(0, 10); }
       var zone = input.closest('[data-drop]'), label = zone && zone.querySelector('span');
